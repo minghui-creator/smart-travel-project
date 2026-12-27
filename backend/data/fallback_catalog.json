@@ -1,0 +1,161 @@
+{
+  "cities": {
+    "杭州": {
+      "adcode": "330100",
+      "center": "120.155070,30.274084",
+      "hotel_avg_cny": 260,
+      "daily_meal_cny": 110,
+      "weather_default": {"day_weather": "多云转晴", "night_weather": "晴", "temp_min": 11, "temp_max": 19, "wind": "东风2级", "rain_risk": false},
+      "pois": [
+        {"id": "HZ001", "name": "西湖风景名胜区（断桥-白堤-孤山）", "category": "自然风光", "address": "杭州市西湖区龙井路1号", "location": "120.1487,30.2592", "ticket_cost_cny": 0, "visit_minutes": 150, "opening_hours": "00:00-23:59", "closed_weekdays": [], "indoor": false, "area": "西湖北线", "highlights": "世界文化遗产核心湖岸，平路漫步赏断桥残雪、白堤桃柳与孤山园林", "reservation_tip": "全天免费免预约"},
+        {"id": "HZ002", "name": "灵隐寺与飞来峰景区", "category": "人文古迹", "address": "杭州市西湖区法云弄1号", "location": "120.1014,30.2408", "ticket_cost_cny": 75, "visit_minutes": 150, "opening_hours": "06:30-18:00", "closed_weekdays": [], "indoor": false, "area": "灵隐天竺", "highlights": "千年江南古刹与五代至元代石窟造像（含飞来峰45元+灵隐寺香花券30元）", "reservation_tip": "建议08:00前抵达避开团客高峰"},
+        {"id": "HZ003", "name": "上天竺法喜讲寺", "category": "人文古迹", "address": "杭州市西湖区天竺路338号", "location": "120.0951,30.2280", "ticket_cost_cny": 10, "visit_minutes": 75, "opening_hours": "06:30-18:00", "closed_weekdays": [], "indoor": false, "area": "灵隐天竺", "highlights": "山林古刹御守祈福与顶层大殿对称机位拍照", "reservation_tip": "现场扫码购香花券10元"},
+        {"id": "HZ004", "name": "雷峰塔景区", "category": "人文古迹", "address": "杭州市西湖区南山路15号", "location": "120.1489,30.2317", "ticket_cost_cny": 40, "visit_minutes": 90, "opening_hours": "08:00-20:00", "closed_weekdays": [], "indoor": false, "area": "西湖南线", "highlights": "登塔俯瞰西湖全景与夕照，内设自动扶梯与电梯省力友好", "reservation_tip": "支持现场与公众号购票"},
+        {"id": "HZ005", "name": "龙井村与九溪烟树", "category": "自然风光", "address": "杭州市西湖区龙井村", "location": "120.1180,30.2185", "ticket_cost_cny": 0, "visit_minutes": 105, "opening_hours": "00:00-23:59", "closed_weekdays": [], "indoor": false, "area": "龙井茶山", "highlights": "西湖龙井核心产区层叠茶山与溪涧枫林平缓步道", "reservation_tip": "免费开放，穿舒适运动鞋"},
+        {"id": "HZ006", "name": "浙江省博物馆（孤山馆/之江馆）", "category": "博物馆", "address": "杭州市西湖区孤山路25号", "location": "120.1422,30.2525", "ticket_cost_cny": 0, "visit_minutes": 120, "opening_hours": "09:00-17:00", "closed_weekdays": [0], "indoor": true, "area": "西湖北线", "highlights": "富春山居图剩山图与良渚玉琮王等十万件馆藏珍品", "reservation_tip": "每周一闭馆，提前公众号预约"},
+        {"id": "HZ007", "name": "京杭大运河桥西历史街区与小河直街", "category": "历史街区", "address": "杭州市拱墅区小河直街", "location": "120.1401,30.3125", "ticket_cost_cny": 0, "visit_minutes": 120, "opening_hours": "00:00-23:59", "closed_weekdays": [], "indoor": false, "area": "运河拱宸桥", "highlights": "3元水上巴士畅游百年运河水乡老街与文艺茶馆", "reservation_tip": "街区免费，水上巴士1号线票价3元"},
+        {"id": "HZ008", "name": "西溪国家湿地公园（福堤绿堤区）", "category": "自然风光", "address": "杭州市西湖区天目山路518号", "location": "120.0631,30.2712", "ticket_cost_cny": 0, "visit_minutes": 135, "opening_hours": "07:30-18:30", "closed_weekdays": [], "indoor": false, "area": "城西西溪", "highlights": "城市湿地芦苇水巷与摇橹船秘境（福堤免费区或收费核心区80元）", "reservation_tip": "地铁3号线西溪湿地南站直达"}
+      ]
+    },
+    "苏州": {
+      "adcode": "320500",
+      "center": "120.585315,31.298886",
+      "hotel_avg_cny": 230,
+      "daily_meal_cny": 100,
+      "weather_default": {"day_weather": "晴间多云", "night_weather": "多云", "temp_min": 10, "temp_max": 18, "wind": "东南风2级", "rain_risk": false},
+      "pois": [
+        {"id": "SZ001", "name": "拙政园", "category": "古典园林", "address": "苏州市姑苏区东北街178号", "location": "120.6291,31.3243", "ticket_cost_cny": 80, "visit_minutes": 150, "opening_hours": "07:30-17:30", "closed_weekdays": [], "indoor": false, "area": "姑苏东北街", "highlights": "中国四大名园之首，以水为中心一步一景的江南造园巅峰", "reservation_tip": "需提前线上分时预约，建议07:30首场"},
+        {"id": "SZ002", "name": "苏州博物馆本馆", "category": "博物馆", "address": "苏州市姑苏区东北街204号", "location": "120.6277,31.3229", "ticket_cost_cny": 0, "visit_minutes": 120, "opening_hours": "09:00-17:00", "closed_weekdays": [0], "indoor": true, "area": "姑苏东北街", "highlights": "建筑大师贝聿铭封山之作，粉墙黛瓦几何山水庭院", "reservation_tip": "每周一闭馆，提前7天早8点抢约"},
+        {"id": "SZ003", "name": "平江历史文化街区", "category": "历史街区", "address": "苏州市姑苏区平江路", "location": "120.6318,31.3175", "ticket_cost_cny": 0, "visit_minutes": 120, "opening_hours": "00:00-23:59", "closed_weekdays": [], "indoor": false, "area": "姑苏东北街", "highlights": "水陆并行河街相邻的宋代古城肌理，听吴侬软语评弹", "reservation_tip": "全天免费开放"},
+        {"id": "SZ004", "name": "留园", "category": "古典园林", "address": "苏州市姑苏区留园路338号", "location": "120.5925,31.3156", "ticket_cost_cny": 55, "visit_minutes": 120, "opening_hours": "07:30-17:30", "closed_weekdays": [], "indoor": false, "area": "阊门石路", "highlights": "空间处理精湛的中国四大名园之一，冠云峰太湖石绝品", "reservation_tip": "全年无闭馆日，线上预约即可"},
+        {"id": "SZ005", "name": "西园戒幢律寺", "category": "人文古迹", "address": "苏州市姑苏区留园路西园弄18号", "location": "120.5882,31.3150", "ticket_cost_cny": 5, "visit_minutes": 75, "opening_hours": "08:00-17:00", "closed_weekdays": [], "indoor": false, "area": "阊门石路", "highlights": "园林式寺院，品尝观音素面与湖心亭散步", "reservation_tip": "门票5元现场扫码"},
+        {"id": "SZ006", "name": "七里山塘街", "category": "历史街区", "address": "苏州市姑苏区山塘街", "location": "120.6015,31.3198", "ticket_cost_cny": 0, "visit_minutes": 90, "opening_hours": "00:00-23:59", "closed_weekdays": [], "indoor": false, "area": "阊门石路", "highlights": "姑苏第一名街，傍晚亮灯后小桥流水画舫夜景绝美", "reservation_tip": "街区免费，18:30后夜景最佳"},
+        {"id": "SZ007", "name": "金鸡湖景区（东方之门与月光码头）", "category": "城市风光", "address": "苏州市工业园区观枫街1号", "location": "120.6805,31.3182", "ticket_cost_cny": 0, "visit_minutes": 90, "opening_hours": "00:00-23:59", "closed_weekdays": [], "indoor": false, "area": "工业园区", "highlights": "古今交融现代苏州天际线与湖畔晚风步道", "reservation_tip": "地铁1号线东方之门站直达"}
+      ]
+    },
+    "南京": {
+      "adcode": "320100",
+      "center": "118.796877,32.060255",
+      "hotel_avg_cny": 240,
+      "daily_meal_cny": 105,
+      "weather_default": {"day_weather": "晴", "night_weather": "晴间多云", "temp_min": 9, "temp_max": 18, "wind": "东北风2级", "rain_risk": false},
+      "pois": [
+        {"id": "NJ001", "name": "南京博物院", "category": "博物馆", "address": "南京市玄武区中山东路321号", "location": "118.8256,32.0405", "ticket_cost_cny": 0, "visit_minutes": 180, "opening_hours": "09:00-17:00", "closed_weekdays": [0], "indoor": true, "area": "钟山明故宫", "highlights": "中国三大博物馆之一，一院六馆含历史馆与沉浸式民国馆", "reservation_tip": "每周一全天闭馆！提前7天预约"},
+        {"id": "NJ002", "name": "中山陵与音乐台", "category": "人文古迹", "address": "南京市玄武区石象路7号", "location": "118.8542,32.0628", "ticket_cost_cny": 10, "visit_minutes": 135, "opening_hours": "08:30-17:00", "closed_weekdays": [0], "indoor": false, "area": "钟山风景区", "highlights": "钟山梧桐大道、博爱坊392级台阶（免费）与音乐台白鸽群（10元）", "reservation_tip": "中山陵每周一闭馆维护，需提前预约"},
+        {"id": "NJ003", "name": "老门东与夫子庙秦淮风光带", "category": "历史街区", "address": "南京市秦淮区剪子巷54号", "location": "118.7885,32.0156", "ticket_cost_cny": 0, "visit_minutes": 120, "opening_hours": "00:00-23:59", "closed_weekdays": [], "indoor": false, "area": "秦淮老城南", "highlights": "金陵传统民居街巷小吃与十里秦淮灯影夜景", "reservation_tip": "街区全天免费开放"},
+        {"id": "NJ004", "name": "南京总统府", "category": "人文古迹", "address": "南京市玄武区长江路292号", "location": "118.7975,32.0442", "ticket_cost_cny": 35, "visit_minutes": 120, "opening_hours": "08:30-17:00", "closed_weekdays": [0], "indoor": true, "area": "新街口大行宫", "highlights": "六百年近代史建筑群与江南煦园中西合璧园林", "reservation_tip": "每周一闭馆，线上购票入园"},
+        {"id": "NJ005", "name": "古鸡鸣寺与台城明城墙", "category": "人文古迹", "address": "南京市玄武区鸡鸣寺路1号", "location": "118.7953,32.0612", "ticket_cost_cny": 40, "visit_minutes": 110, "opening_hours": "07:30-17:00", "closed_weekdays": [], "indoor": false, "area": "玄武湖畔", "highlights": "南朝四百八十寺之首（10元）与明城墙登高俯瞰湖山（30元）", "reservation_tip": "全年开放，周一可正常游览"},
+        {"id": "NJ006", "name": "玄武湖公园", "category": "自然风光", "address": "南京市玄武区玄武巷1号", "location": "118.7988,32.0725", "ticket_cost_cny": 0, "visit_minutes": 120, "opening_hours": "00:00-23:59", "closed_weekdays": [], "indoor": false, "area": "玄武湖畔", "highlights": "江南最大城内皇家园林湖泊，环洲梁洲赏紫峰大厦日落", "reservation_tip": "免费免预约，全年开放"}
+      ]
+    },
+    "上海": {
+      "adcode": "310000",
+      "center": "121.473701,31.230416",
+      "hotel_avg_cny": 300,
+      "daily_meal_cny": 130,
+      "weather_default": {"day_weather": "多云", "night_weather": "晴", "temp_min": 12, "temp_max": 19, "wind": "东风3级", "rain_risk": false},
+      "pois": [
+        {"id": "SH001", "name": "武康路—安福路海派风情街区", "category": "历史街区", "address": "上海市徐汇区武康路", "location": "121.4375,31.2045", "ticket_cost_cny": 0, "visit_minutes": 150, "opening_hours": "00:00-23:59", "closed_weekdays": [], "indoor": false, "area": "衡复风貌区", "highlights": "武康大楼船型地标、梧桐树影名人故居与精品咖啡馆漫步", "reservation_tip": "街区免费开放"},
+        {"id": "SH002", "name": "外滩万国建筑博览群与南京东路", "category": "城市风光", "address": "上海市黄浦区中山东一路", "location": "121.4905,31.2397", "ticket_cost_cny": 0, "visit_minutes": 120, "opening_hours": "00:00-23:59", "closed_weekdays": [], "indoor": false, "area": "外滩黄浦", "highlights": "黄浦江两岸百年金融建筑群与陆家嘴璀璨天际线", "reservation_tip": "18:00亮灯后景观最佳"},
+        {"id": "SH003", "name": "上海博物馆东馆", "category": "博物馆", "address": "上海市浦东新区世纪大道1952号", "location": "121.5425,31.2218", "ticket_cost_cny": 0, "visit_minutes": 150, "opening_hours": "10:00-18:00", "closed_weekdays": [1], "indoor": true, "area": "浦东世纪公园", "highlights": "青铜馆与历代书画顶级国宝常设展（周二闭馆，周一正常开放）", "reservation_tip": "每周二闭馆"},
+        {"id": "SH004", "name": "豫园与城隍庙旅游区", "category": "古典园林", "address": "上海市黄浦区福佑路168号", "location": "121.4922,31.2272", "ticket_cost_cny": 40, "visit_minutes": 110, "opening_hours": "09:00-16:30", "closed_weekdays": [0], "indoor": false, "area": "老城厢", "highlights": "明代江南名园与九曲桥南翔馒头店老城厢风情", "reservation_tip": "豫园园林周一闭园，外围商城全天免费"},
+        {"id": "SH005", "name": "陆家嘴滨江大道与浦东美术馆长廊", "category": "城市风光", "address": "上海市浦东新区滨江大道2777号", "location": "121.4958,31.2382", "ticket_cost_cny": 0, "visit_minutes": 105, "opening_hours": "00:00-23:59", "closed_weekdays": [], "indoor": false, "area": "陆家嘴", "highlights": "近距离仰望东方明珠三件套，沿江步道隔江拍外滩落日", "reservation_tip": "沿江长廊步道免费"}
+      ]
+    },
+    "成都": {
+      "adcode": "510100",
+      "center": "104.066541,30.572269",
+      "hotel_avg_cny": 230,
+      "daily_meal_cny": 105,
+      "weather_default": {"day_weather": "阴转多云", "night_weather": "多云", "temp_min": 13, "temp_max": 20, "wind": "南风1级", "rain_risk": false},
+      "pois": [
+        {"id": "CD001", "name": "成都大熊猫繁育研究基地", "category": "自然生态", "address": "成都市成华区熊猫大道1375号", "location": "104.1445,30.7335", "ticket_cost_cny": 55, "visit_minutes": 180, "opening_hours": "07:30-18:00", "closed_weekdays": [], "indoor": false, "area": "成华熊猫基地", "highlights": "近距离观看国宝大熊猫早间活动吃竹子", "reservation_tip": "务必预约07:30早场入园"},
+        {"id": "CD002", "name": "人民公园（鹤鸣茶社）与宽窄巷子", "category": "历史街区", "address": "成都市青羊区少城路12号", "location": "104.0568,30.6592", "ticket_cost_cny": 0, "visit_minutes": 135, "opening_hours": "06:30-22:00", "closed_weekdays": [], "indoor": false, "area": "青羊少城", "highlights": "竹椅盖碗茶采耳体验地道巴适慢生活与清代少城街巷", "reservation_tip": "公园与街区免费，茶水约18-25元"},
+        {"id": "CD003", "name": "杜甫草堂博物馆", "category": "人文古迹", "address": "成都市青羊区青华路37号", "location": "104.0285,30.6602", "ticket_cost_cny": 50, "visit_minutes": 120, "opening_hours": "09:00-18:00", "closed_weekdays": [], "indoor": false, "area": "浣花溪", "highlights": "诗圣故居茅屋红墙竹影清幽雅致", "reservation_tip": "全年开放无闭馆日"},
+        {"id": "CD004", "name": "成都武侯祠与锦里古街", "category": "人文古迹", "address": "成都市武侯区武侯祠大街231号", "location": "104.0478,30.6458", "ticket_cost_cny": 50, "visit_minutes": 150, "opening_hours": "09:00-18:00", "closed_weekdays": [], "indoor": false, "area": "武侯祠", "highlights": "君臣合祀三国圣地红墙夹道与锦里夜景灯笼小吃", "reservation_tip": "锦里古街免费开放至夜间"}
+      ]
+    },
+    "北京": {
+      "adcode": "110000",
+      "center": "116.407526,39.904030",
+      "hotel_avg_cny": 360,
+      "daily_meal_cny": 130,
+      "weather_default": {"day_weather": "晴", "night_weather": "晴", "temp_min": 4, "temp_max": 15, "wind": "北风2级", "rain_risk": false},
+      "pois": [
+        {"id": "BJ001", "name": "故宫博物院", "category": "人文古迹", "address": "北京市东城区景山前街4号", "location": "116.3970,39.9163", "ticket_cost_cny": 60, "visit_minutes": 210, "opening_hours": "08:30-17:00", "closed_weekdays": [0], "indoor": false, "area": "中轴线核心", "highlights": "明清皇家宫殿建筑群与百万件宫廷文物瑰宝", "reservation_tip": "每周一闭馆，提前7天20:00抢票"},
+        {"id": "BJ002", "name": "景山公园与什刹海胡同", "category": "自然风光", "address": "北京市西城区景山西街44号", "location": "116.3965,39.9255", "ticket_cost_cny": 2, "visit_minutes": 150, "opening_hours": "06:30-21:00", "closed_weekdays": [], "indoor": false, "area": "中轴线北段", "highlights": "万春亭10分钟登顶俯瞰紫禁城全景，傍晚漫步银锭桥钟鼓楼胡同", "reservation_tip": "全年开放，门票仅2元"},
+        {"id": "BJ003", "name": "天坛公园（含祈年殿联票）", "category": "人文古迹", "address": "北京市东城区天坛东里甲1号", "location": "116.4108,39.8822", "ticket_cost_cny": 34, "visit_minutes": 135, "opening_hours": "08:00-17:30", "closed_weekdays": [0], "indoor": false, "area": "南中轴", "highlights": "明清帝王祭天祈谷圣地，祈年殿三重蓝瓦鎏金宝顶", "reservation_tip": "祈年殿院内周一闭馆"},
+        {"id": "BJ004", "name": "颐和园", "category": "皇家园林", "address": "北京市海淀区新建宫门路19号", "location": "116.2755,39.9996", "ticket_cost_cny": 30, "visit_minutes": 180, "opening_hours": "06:30-19:00", "closed_weekdays": [], "indoor": false, "area": "海淀三山五园", "highlights": "昆明湖万寿山皇家山水长廊与十七孔桥落日", "reservation_tip": "全年开放，地铁4号线北宫门直达"}
+      ]
+    },
+    "厦门": {
+      "adcode": "350200",
+      "center": "118.089425,24.479833",
+      "hotel_avg_cny": 250,
+      "daily_meal_cny": 110,
+      "weather_default": {"day_weather": "晴间多云", "night_weather": "多云", "temp_min": 17, "temp_max": 24, "wind": "海风3级", "rain_risk": false},
+      "pois": [
+        {"id": "XM001", "name": "鼓浪屿风景区（含往返船票与菽庄花园）", "category": "海岛人文", "address": "厦门市思明区鼓浪屿", "location": "118.0672,24.4446", "ticket_cost_cny": 65, "visit_minutes": 240, "opening_hours": "07:10-20:00", "closed_weekdays": [], "indoor": false, "area": "鼓浪屿", "highlights": "世界文化遗产万国建筑、钢琴博物馆与海上花园（船票35元+菽庄花园30元）", "reservation_tip": "提前在屿见厦门买邮轮中心至三丘田船票"},
+        {"id": "XM002", "name": "中山路骑楼街与八市美食街", "category": "历史街区", "address": "厦门市思明区中山路", "location": "118.0805,24.4552", "ticket_cost_cny": 0, "visit_minutes": 120, "opening_hours": "00:00-23:59", "closed_weekdays": [], "indoor": false, "area": "思明老城", "highlights": "南洋风情骑楼建筑群与古早闽南沙茶面五香卷市井烟火", "reservation_tip": "免费开放"},
+        {"id": "XM003", "name": "厦门园林植物园", "category": "自然风光", "address": "厦门市思明区虎园路25号", "location": "118.1058,24.4525", "ticket_cost_cny": 30, "visit_minutes": 150, "opening_hours": "06:30-18:00", "closed_weekdays": [], "indoor": false, "area": "万石山", "highlights": "热带雨林丁达尔晨雾仙境与巨型多肉仙人掌区", "reservation_tip": "西门进乘景交车最省腿"},
+        {"id": "XM004", "name": "沙坡尾与环岛路黄厝海滩", "category": "海滨风光", "address": "厦门市思明区环岛南路", "location": "118.1355,24.4328", "ticket_cost_cny": 0, "visit_minutes": 150, "opening_hours": "00:00-23:59", "closed_weekdays": [], "indoor": false, "area": "思明南海岸", "highlights": "避风坞渔船双子塔同框与环岛路椰风海韵骑行追日落", "reservation_tip": "全天免费开放"}
+      ]
+    },
+    "长沙": {
+      "adcode": "430100",
+      "center": "112.938814,28.228209",
+      "hotel_avg_cny": 210,
+      "daily_meal_cny": 100,
+      "weather_default": {"day_weather": "多云", "night_weather": "晴", "temp_min": 12, "temp_max": 20, "wind": "南风2级", "rain_risk": false},
+      "pois": [
+        {"id": "CS001", "name": "岳麓山与爱晚亭（含岳麓书院）", "category": "山水人文", "address": "长沙市岳麓区登高路58号", "location": "112.9362,28.1835", "ticket_cost_cny": 40, "visit_minutes": 150, "opening_hours": "07:30-18:00", "closed_weekdays": [], "indoor": false, "area": "岳麓大学城", "highlights": "千年学府岳麓书院（40元）与四大名亭爱晚亭（免费）", "reservation_tip": "提前在公众号分时预约"},
+        {"id": "CS002", "name": "橘子洲景区（含观光小火车）", "category": "自然风光", "address": "长沙市岳麓区橘子洲头2号", "location": "112.9615,28.1905", "ticket_cost_cny": 40, "visit_minutes": 120, "opening_hours": "07:00-22:00", "closed_weekdays": [], "indoor": false, "area": "湘江洲心", "highlights": "湘江江心洲青年毛泽东艺术雕塑（门票免费，往返小火车40元省体力）", "reservation_tip": "地铁2号线橘子洲站直达"},
+        {"id": "CS003", "name": "湖南博物院", "category": "博物馆", "address": "长沙市开福区东风路50号", "location": "112.9935,28.2118", "ticket_cost_cny": 0, "visit_minutes": 165, "opening_hours": "09:00-17:00", "closed_weekdays": [0], "indoor": true, "area": "开福东风路", "highlights": "马王堆汉墓辛追夫人素纱襌衣T形帛画旷世国宝", "reservation_tip": "每周一闭馆，提前7天抢约"},
+        {"id": "CS004", "name": "五一广场—太平老街—杜甫江阁外景", "category": "历史街区", "address": "长沙市天心区太平街", "location": "112.9712,28.1935", "ticket_cost_cny": 0, "visit_minutes": 135, "opening_hours": "00:00-23:59", "closed_weekdays": [], "indoor": false, "area": "五一商圈", "highlights": "贾谊故居麻石老街湘味小吃与湘江畔杜甫江阁19:00亮灯盛景", "reservation_tip": "街区与江阁外景打卡免费"}
+      ]
+    },
+    "西安": {
+      "adcode": "610100",
+      "center": "108.940174,34.341568",
+      "hotel_avg_cny": 230,
+      "daily_meal_cny": 100,
+      "weather_default": {"day_weather": "晴", "night_weather": "晴", "temp_min": 7, "temp_max": 17, "wind": "西风2级", "rain_risk": false},
+      "pois": [
+        {"id": "XA001", "name": "秦始皇帝陵博物院（兵马俑）", "category": "人文古迹", "address": "西安市临潼区秦陵北路", "location": "109.2785,34.3841", "ticket_cost_cny": 120, "visit_minutes": 195, "opening_hours": "08:30-17:00", "closed_weekdays": [], "indoor": true, "area": "临潼", "highlights": "世界第八大奇迹一二三号兵马俑坑与铜车马博物馆", "reservation_tip": "全年开放，地铁9号线转613路公交直达"},
+        {"id": "XA002", "name": "大慈恩寺（大雁塔）与大唐不夜城", "category": "人文古迹", "address": "西安市雁塔区慈恩路1号", "location": "108.9642,34.2185", "ticket_cost_cny": 40, "visit_minutes": 180, "opening_hours": "08:30-22:30", "closed_weekdays": [], "indoor": false, "area": "曲江雁塔", "highlights": "玄奘译经千年古塔（40元）与夜间盛唐灯火演艺街区（免费）", "reservation_tip": "大唐不夜城全天免费，19点后演出密集"},
+        {"id": "XA003", "name": "西安城墙（永宁门登城）", "category": "人文古迹", "address": "西安市碑林区南大街2号", "location": "108.9472,34.2520", "ticket_cost_cny": 54, "visit_minutes": 135, "opening_hours": "08:00-22:00", "closed_weekdays": [], "indoor": false, "area": "钟楼城内", "highlights": "中国现存最完整古代城垣，傍晚骑行赏钟楼夕阳", "reservation_tip": "全年开放至22:00"},
+        {"id": "XA004", "name": "陕西历史博物馆", "category": "博物馆", "address": "西安市雁塔区小寨东路91号", "location": "108.9535,34.2225", "ticket_cost_cny": 0, "visit_minutes": 165, "opening_hours": "08:30-18:00", "closed_weekdays": [0], "indoor": true, "area": "小寨雁塔", "highlights": "周秦汉唐十八件国宝级文物华夏宝库", "reservation_tip": "本馆每周一闭馆；秦汉馆周二闭馆"}
+      ]
+    },
+    "青岛": {
+      "adcode": "370200",
+      "center": "120.382640,36.067082",
+      "hotel_avg_cny": 240,
+      "daily_meal_cny": 115,
+      "weather_default": {"day_weather": "晴", "night_weather": "多云", "temp_min": 9, "temp_max": 17, "wind": "南风3级", "rain_risk": false},
+      "pois": [
+        {"id": "QD001", "name": "栈桥—圣弥厄尔教堂—信号山公园", "category": "海滨老城", "address": "青岛市市南区太平路12号", "location": "120.3205,36.0608", "ticket_cost_cny": 10, "visit_minutes": 165, "opening_hours": "06:30-20:00", "closed_weekdays": [], "indoor": false, "area": "市南老城区", "highlights": "百年海上长廊喂海鸥、德式双塔教堂与信号山俯瞰红瓦绿树全景", "reservation_tip": "栈桥与信号山入园免费，旋转楼10元"},
+        {"id": "QD002", "name": "琴屿路与小青岛公园日落", "category": "海滨风光", "address": "青岛市市南区琴屿路", "location": "120.3268,36.0532", "ticket_cost_cny": 0, "visit_minutes": 105, "opening_hours": "06:00-20:00", "closed_weekdays": [], "indoor": false, "area": "市南海岸", "highlights": "S型临海文艺公路与白色灯塔橘子海落日", "reservation_tip": "免费开放"},
+        {"id": "QD003", "name": "青岛啤酒博物馆", "category": "博物馆", "address": "青岛市市北区登州路56号", "location": "120.3455,36.0815", "ticket_cost_cny": 60, "visit_minutes": 120, "opening_hours": "08:30-17:30", "closed_weekdays": [], "indoor": true, "area": "市北登州路", "highlights": "百年工业遗产生产线参观，门票含新鲜原浆与纯生啤酒品鉴", "reservation_tip": "全年开放无闭馆日"},
+        {"id": "QD004", "name": "八大关风景区与小麦岛公园", "category": "海滨风光", "address": "青岛市市南区武胜关支路10号", "location": "120.3542,36.0518", "ticket_cost_cny": 0, "visit_minutes": 150, "opening_hours": "00:00-23:59", "closed_weekdays": [], "indoor": false, "area": "八大关浮山湾", "highlights": "万国别墅林荫大道、第二海水浴场礁石堤与小麦岛环海草坪", "reservation_tip": "街区与公园免费开放"}
+      ]
+    }
+  },
+  "intercity_routes": {
+    "上海-杭州": {"train_no": "G7303", "return_no": "G7328", "depart_station": "上海虹桥", "arrive_station": "杭州东", "duration_minutes": 48, "price_cny": 73.0},
+    "苏州-杭州": {"train_no": "G7571", "return_no": "G7586", "depart_station": "苏州北", "arrive_station": "杭州东", "duration_minutes": 92, "price_cny": 117.0},
+    "南京-杭州": {"train_no": "G7605", "return_no": "G7622", "depart_station": "南京南", "arrive_station": "杭州东", "duration_minutes": 72, "price_cny": 117.5},
+    "上海-苏州": {"train_no": "G7006", "return_no": "G7025", "depart_station": "上海站", "arrive_station": "苏州站", "duration_minutes": 26, "price_cny": 34.5},
+    "南京-苏州": {"train_no": "G7011", "return_no": "G7028", "depart_station": "南京南", "arrive_station": "苏州站", "duration_minutes": 78, "price_cny": 99.5},
+    "上海-南京": {"train_no": "G7008", "return_no": "G7027", "depart_station": "上海虹桥", "arrive_station": "南京南", "duration_minutes": 65, "price_cny": 134.5},
+    "杭州-南京": {"train_no": "G7610", "return_no": "G7629", "depart_station": "杭州东", "arrive_station": "南京南", "duration_minutes": 72, "price_cny": 117.5},
+    "杭州-苏州": {"train_no": "G7572", "return_no": "G7585", "depart_station": "杭州东", "arrive_station": "苏州站", "duration_minutes": 95, "price_cny": 117.0},
+    "杭州-上海": {"train_no": "G7306", "return_no": "G7325", "depart_station": "杭州东", "arrive_station": "上海虹桥", "duration_minutes": 48, "price_cny": 73.0},
+    "武汉-长沙": {"train_no": "G1007", "return_no": "G1026", "depart_station": "武汉站", "arrive_station": "长沙南", "duration_minutes": 78, "price_cny": 164.5},
+    "广州-长沙": {"train_no": "G6012", "return_no": "G6029", "depart_station": "广州南", "arrive_station": "长沙南", "duration_minutes": 145, "price_cny": 314.0},
+    "重庆-成都": {"train_no": "G8608", "return_no": "G8631", "depart_station": "重庆北", "arrive_station": "成都东", "duration_minutes": 75, "price_cny": 146.0},
+    "深圳-厦门": {"train_no": "D2306", "return_no": "D2329", "depart_station": "深圳北", "arrive_station": "厦门北", "duration_minutes": 210, "price_cny": 190.0},
+    "北京-青岛": {"train_no": "G205", "return_no": "G212", "depart_station": "北京南", "arrive_station": "青岛站", "duration_minutes": 195, "price_cny": 336.0},
+    "郑州-西安": {"train_no": "G2003", "return_no": "G2022", "depart_station": "郑州东", "arrive_station": "西安北", "duration_minutes": 115, "price_cny": 239.0}
+  }
+}
