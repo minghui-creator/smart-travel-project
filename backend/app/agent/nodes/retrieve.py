@@ -39,6 +39,7 @@ async def _synthesize_itinerary_with_llm(
     constraints: UserConstraints,
     outline: TripOutline,
     evidences: dict[str, EvidenceItem],
+    priority_poi_eids: set[str],
     intercity_legs: list[IntercityLeg],
     hotel_benchmark: float,
     meal_benchmark: float,
@@ -46,32 +47,38 @@ async def _synthesize_itinerary_with_llm(
     retry_count: int,
     repair_instructions: str,
 ) -> tuple[StructuredItinerary, LLMUsageMetrics]:
-    """Synthesize StructuredItinerary via LLM grounded on retrieved EvidenceRegistry."""
-    evidence_digest = [
-        {
-            "evidence_id": ev.evidence_id,
-            "source_type": ev.source_type,
-            "title": ev.title,
-            "snippet": ev.snippet,
-            "structured": {
-                k: ev.structured_data[k]
-                for k in (
-                    "ticket_cost_cny",
-                    "suggested_visit_minutes",
-                    "opening_hours",
-                    "closed_weekdays",
-                    "duration_minutes",
-                    "cost_cny",
-                    "mode",
-                    "address",
-                    "indoor",
-                    "reservation_tip",
-                )
-                if k in ev.structured_data
-            },
-        }
-        for ev in evidences.values()
-    ]
+    """Synthesize StructuredItinerary via LLM grounded on pruned EvidenceRegistry."""
+    evidence_digest = []
+    backup_poi_included = 0
+    for ev in evidences.values():
+        if ev.source_type == "amap_poi" and ev.evidence_id not in priority_poi_eids:
+            if backup_poi_included >= 4:
+                continue
+            backup_poi_included += 1
+        evidence_digest.append(
+            {
+                "evidence_id": ev.evidence_id,
+                "source_type": ev.source_type,
+                "title": ev.title,
+                "snippet": ev.snippet[:200],
+                "structured": {
+                    k: ev.structured_data[k]
+                    for k in (
+                        "ticket_cost_cny",
+                        "suggested_visit_minutes",
+                        "opening_hours",
+                        "closed_weekdays",
+                        "duration_minutes",
+                        "cost_cny",
+                        "mode",
+                        "address",
+                        "indoor",
+                        "reservation_tip",
+                    )
+                    if k in ev.structured_data
+                },
+            }
+        )
 
     budget_limit = constraints.budget_cny or outline.budget_target_cny
     intercity_cost = round(sum(l.price_cny for l in intercity_legs), 2)
@@ -85,7 +92,8 @@ async def _synthesize_itinerary_with_llm(
         "4. 各站点 start_time~end_time 需在 opening_hours 范围内，后一站 start_time >= 前一站 end_time + transit_from_prev_minutes，"
         f"且单日 sum(visit_minutes + transit_from_prev_minutes) <= {pace_cap_minutes} 分钟；\n"
         f"5. 往返城际交通({intercity_cost}元) + 住宿 + 餐饮 + 门票 + 市内交通 总和 <= {budget_limit} 元"
-        f"（当地酒店参考 {hotel_benchmark} 元/晚，餐饮参考 {meal_benchmark} 元/天；最后一天返程日 hotel_cost_cny 设为 0）。"
+        f"（当地酒店参考 {hotel_benchmark} 元/晚，餐饮参考 {meal_benchmark} 元/天；最后一天返程日 hotel_cost_cny 设为 0）；\n"
+        "6. highlights 与 reservation_tip 保持精炼（各 35 字以内）。"
     )
 
     repair_block = (
@@ -96,10 +104,10 @@ async def _synthesize_itinerary_with_llm(
 
     user_prompt = (
         f"用户原始需求：{raw_query}\n"
-        f"结构化约束：{constraints.model_dump_json(ensure_ascii=False)}\n"
-        f"已确认大纲：{outline.model_dump_json(ensure_ascii=False)}\n"
-        f"城际交通段（原样放入 intercity_legs）：{json.dumps([l.model_dump() for l in intercity_legs], ensure_ascii=False)}\n"
-        f"证据库 EvidenceRegistry：\n{json.dumps(evidence_digest, ensure_ascii=False, indent=2)}"
+        f"结构化约束：{constraints.model_dump_json()}\n"
+        f"已确认大纲：{outline.model_dump_json()}\n"
+        f"城际交通段（原样放入 intercity_legs）：{json.dumps([l.model_dump() for l in intercity_legs], ensure_ascii=False, separators=(',', ':'))}\n"
+        f"证据库 EvidenceRegistry：\n{json.dumps(evidence_digest, ensure_ascii=False, separators=(',', ':'))}"
         f"{repair_block}"
     )
 
@@ -541,6 +549,7 @@ async def parallel_retrieve_node(state: TravelAgentState) -> dict[str, Any]:
     synth_mode_label = "LLM合成"
 
     if llm_gateway.is_configured:
+        priority_poi_eids = {eid for day_s in selected_per_day for (_, eid) in day_s}
         try:
             draft, metrics = await _synthesize_itinerary_with_llm(
                 thread_id=thread_id,
@@ -548,6 +557,7 @@ async def parallel_retrieve_node(state: TravelAgentState) -> dict[str, Any]:
                 constraints=constraints,
                 outline=outline,
                 evidences=evidences,
+                priority_poi_eids=priority_poi_eids,
                 intercity_legs=intercity_legs,
                 hotel_benchmark=hotel_benchmark,
                 meal_benchmark=meal_benchmark,

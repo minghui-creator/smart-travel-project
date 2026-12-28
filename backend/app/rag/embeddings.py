@@ -10,7 +10,7 @@ import httpx
 import jieba
 import numpy as np
 
-from app.core.config import settings
+from app.core.config import settings, should_trust_proxy_env
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +98,10 @@ class EmbeddingService:
         headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
         results: list[list[float]] = []
         batch_size = 16
-        async with httpx.AsyncClient(timeout=20.0) as client:
+        async with httpx.AsyncClient(
+            timeout=20.0,
+            trust_env=should_trust_proxy_env(url),
+        ) as client:
             for i in range(0, len(texts), batch_size):
                 batch = texts[i : i + batch_size]
                 resp = await client.post(

@@ -28,10 +28,10 @@ class Settings(BaseSettings):
     # LLM settings (OpenAI-compatible endpoint)
     llm_api_key: str = ""
     llm_base_url: str = "https://api.siliconflow.cn/v1"
-    llm_model: str = "Qwen/Qwen3-32B"
-    llm_fast_model: str = "Qwen/Qwen3-8B"
+    llm_model: str = "Qwen/Qwen2.5-14B-Instruct"
+    llm_fast_model: str = "Qwen/Qwen2.5-7B-Instruct"
     llm_temperature: float = 0.2
-    llm_timeout_seconds: float = 45.0
+    llm_timeout_seconds: float = 120.0
 
     llm_input_price_per_1m: float = 0.35
     llm_output_price_per_1m: float = 0.70
@@ -89,6 +89,14 @@ class Settings(BaseSettings):
     @property
     def has_amap_key(self) -> bool:
         return bool(self.amap_api_key and not self.amap_api_key.startswith("your_"))
+
+
+def should_trust_proxy_env(url: str) -> bool:
+    """Bypass Windows system HTTP proxy for domestic (.cn / amap.com) and local endpoints."""
+    lowered = url.lower()
+    if any(h in lowered for h in (".cn/", ".cn:", "amap.com", "127.0.0.1", "localhost")):
+        return False
+    return True
 
 
 settings = Settings()

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import uuid
+
 import pytest
 from httpx import ASGITransport, AsyncClient
 
@@ -33,10 +35,14 @@ async def test_fastapi_health_rag_mcp_and_sse_trip_flow() -> None:
         assert mcp_resp.status_code == 200
         assert mcp_resp.json()["ok"] is True
 
+        run_id = uuid.uuid4().hex[:10]
+        thread_id = f"api_test_{run_id}"
+        idem_key = f"pytest-idem-{run_id}"
+
         sse_resp = await client.post(
             "/api/v1/trips/stream",
-            headers={"Idempotency-Key": "pytest-idem-key-layer5"},
-            json={"query": "周末杭州两天、别太赶、预算 1000", "thread_id": "api_test_layer5", "auto_approve": True},
+            headers={"Idempotency-Key": idem_key},
+            json={"query": "周末杭州两天、别太赶、预算 1000", "thread_id": thread_id, "auto_approve": True},
         )
         assert sse_resp.status_code == 200
         body_text = sse_resp.text
@@ -47,12 +53,12 @@ async def test_fastapi_health_rag_mcp_and_sse_trip_flow() -> None:
 
         sse_idem = await client.post(
             "/api/v1/trips/stream",
-            headers={"Idempotency-Key": "pytest-idem-key-layer5"},
+            headers={"Idempotency-Key": idem_key},
             json={"query": "周末杭州两天、别太赶、预算 1000", "auto_approve": True},
         )
         assert "event: session.idempotent_hit" in sse_idem.text
 
-        ckpt_resp = await client.get("/api/v1/trips/api_test_layer5/checkpoints")
+        ckpt_resp = await client.get(f"/api/v1/trips/{thread_id}/checkpoints")
         assert ckpt_resp.status_code == 200
         assert len(ckpt_resp.json()["checkpoints"]) >= 3
 

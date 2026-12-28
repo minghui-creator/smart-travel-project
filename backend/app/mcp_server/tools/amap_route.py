@@ -20,7 +20,7 @@ def _lookup_catalog_coords(city: str, poi_name: str) -> str:
 
 async def _geocode_amap(city: str, address: str) -> str:
     await amap_rate_limiter.acquire()
-    async with httpx.AsyncClient(timeout=settings.mcp_tool_timeout_seconds) as client:
+    async with httpx.AsyncClient(timeout=settings.mcp_tool_timeout_seconds, trust_env=False) as client:
         resp = await client.get(
             "https://restapi.amap.com/v3/geocode/geo",
             params={"key": settings.amap_api_key, "city": city, "address": f"{city}{address}"},
@@ -39,7 +39,7 @@ async def _amap_route_live(req: RoutePlanRequest) -> RoutePlanOutput:
         raise RuntimeError(f"Could not geocode route endpoints: {req.origin_name} -> {req.destination_name}")
 
     await amap_rate_limiter.acquire()
-    async with httpx.AsyncClient(timeout=settings.mcp_tool_timeout_seconds) as client:
+    async with httpx.AsyncClient(timeout=settings.mcp_tool_timeout_seconds, trust_env=False) as client:
         if req.mode == "walking":
             resp = await client.get(
                 "https://restapi.amap.com/v3/direction/walking",

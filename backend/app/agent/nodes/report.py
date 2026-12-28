@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import time
 from typing import Any
 
@@ -125,6 +126,42 @@ def build_deterministic_cited_markdown(
     return "\n".join(lines)
 
 
+def split_narrative_and_audit_sections(
+    itinerary: StructuredItinerary,
+    evidences: dict[str, EvidenceItem],
+    validation: ValidationReport,
+) -> tuple[str, str]:
+    """Split deterministic cited report into (narrative_body, audited_table_and_references).
+
+    Streaming only the narrative walkthrough via fast LLM preserves [n] citation grounding and sub-second
+    TTFT while guaranteeing the code-audited budget table and reference bibliography never drift.
+    """
+    full_md = build_deterministic_cited_markdown(itinerary, evidences, validation)
+    marker = "## 三、预算与约束校验明细表"
+    if marker not in full_md:
+        return full_md, ""
+    narrative_part, tail = full_md.split(marker, 1)
+    tips_marker = "## 四、本地攻略避坑与行前提醒"
+    refs_marker = "## 五、引用溯源列表（References）"
+    if tips_marker in tail and refs_marker in tail:
+        budget_block, rest = tail.split(tips_marker, 1)
+        tips_block, refs_block = rest.split(refs_marker, 1)
+        narrative = (
+            narrative_part.rstrip()
+            + "\n\n## 三、本地攻略避坑与行前提醒"
+            + tips_block.rstrip()
+        )
+        appendix = (
+            "\n\n## 四、预算与约束校验明细表"
+            + budget_block.rstrip()
+            + "\n\n"
+            + refs_marker
+            + refs_block
+        )
+        return narrative, appendix
+    return narrative_part.rstrip(), "\n\n" + marker + tail
+
+
 async def generate_report_node(state: TravelAgentState) -> dict[str, Any]:
     """Node 5 (报告生成): Stream cited itinerary report tokens over SSE."""
     t0 = time.perf_counter()
@@ -140,29 +177,39 @@ async def generate_report_node(state: TravelAgentState) -> dict[str, Any]:
     }
 
     grounded_md = build_deterministic_cited_markdown(itinerary, evidences, validation)
+    narrative_draft, audit_appendix = split_narrative_and_audit_sections(itinerary, evidences, validation)
     p_tokens, c_tokens, cost_usd = 0, 0, 0.0
     first_token_ms: float | None = None
 
     if llm_gateway.is_configured:
         try:
             sys_prompt = (
-                "你是出行规划报告生成节点。请基于下方已通过代码校验的行程基准稿，润色输出一份排版清晰、自然实用的 Markdown 行程报告。\n"
-                "注意保持数据一致性：\n"
-                "1. 不新增基准稿之外的景点名称、票价、开放时间或车次；\n"
-                "2. 完整保留正文中的引用编号角标（如 [1][2]）以及末尾的《预算与约束校验明细表》和《引用溯源列表》；\n"
-                "3. 时间轴与各项金额与基准稿保持一致。"
+                "你是出行规划报告生成节点。请基于下方已通过代码校验的行程正文草稿，润色输出自然清晰、排版整洁的 Markdown 行程导览。\n"
+                "严格遵守数据一致性：\n"
+                "1. 不新增草稿之外的景点名称、票价、开放时间或车次，时间轴与各项金额与草稿完全一致；\n"
+                "2. 完整保留每一句对应的引用编号角标（如 [1][2]），不要遗漏或改写编号；\n"
+                "3. 仅输出正文导览部分（无需生成末尾的预算明细表与引用溯源列表，系统会自动拼接）。"
             )
             callbacks = tracer.get_langchain_callbacks(thread_id, "generate_report")
             stream_iter, metrics = await llm_gateway.stream_markdown(
                 sys_prompt,
-                f"请润色以下已校验的行程基准稿（保持引用角标与金额一致）：\n\n{grounded_md}",
+                f"请润色以下已校验的行程正文草稿（保留全部 [n] 引用角标与金额时间）：\n\n{narrative_draft}",
+                fast=True,
+                max_tokens=1400,
                 callbacks=callbacks,
             )
             chunks: list[str] = []
             async for delta in stream_iter:
                 chunks.append(delta)
                 safe_emit({"event": "report.delta", "delta": delta})
-            final_md = "".join(chunks).strip() or grounded_md
+            narrative_out = "".join(chunks).strip()
+            has_citations = bool(re.search(r"\[\d{1,2}\]", narrative_out))
+            if not narrative_out or not has_citations:
+                narrative_out = narrative_draft
+            if audit_appendix:
+                for i in range(0, len(audit_appendix), 120):
+                    safe_emit({"event": "report.delta", "delta": audit_appendix[i : i + 120]})
+            final_md = narrative_out + audit_appendix
             p_tokens = metrics.prompt_tokens
             c_tokens = metrics.completion_tokens
             cost_usd = metrics.cost_usd

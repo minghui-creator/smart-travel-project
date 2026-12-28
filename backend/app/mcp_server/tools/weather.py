@@ -26,7 +26,7 @@ async def _amap_weather_live(req: WeatherQueryRequest) -> WeatherQueryOutput:
     city_cat = get_city_catalog(city_norm)
     city_param = city_cat["adcode"] if city_cat and "adcode" in city_cat else city_norm
 
-    async with httpx.AsyncClient(timeout=settings.mcp_tool_timeout_seconds) as client:
+    async with httpx.AsyncClient(timeout=settings.mcp_tool_timeout_seconds, trust_env=False) as client:
         resp = await client.get(
             "https://restapi.amap.com/v3/weather/weatherInfo",
             params={"key": settings.amap_api_key, "city": city_param, "extensions": "all"},

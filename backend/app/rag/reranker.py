@@ -6,7 +6,7 @@ from typing import Sequence
 
 import httpx
 
-from app.core.config import settings
+from app.core.config import settings, should_trust_proxy_env
 from app.rag.bm25_index import tokenize_chinese
 from app.rag.schemas import RetrievalCandidate
 
@@ -86,7 +86,10 @@ class BGERerankerService:
             "top_n": min(top_n, len(items)),
             "return_documents": False,
         }
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with httpx.AsyncClient(
+            timeout=15.0,
+            trust_env=should_trust_proxy_env(url),
+        ) as client:
             resp = await client.post(url, headers=headers, json=payload)
             resp.raise_for_status()
             body = resp.json()

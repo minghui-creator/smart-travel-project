@@ -1,0 +1,50 @@
+{"id": "GS-01", "query": "周末杭州两天、别太赶、预算 1000", "expected_city": "杭州", "expected_days": 2, "max_budget": 1000, "expected_pace": "relaxed", "tags": ["fuzzy", "weekend", "relaxed"]}
+{"id": "GS-02", "query": "从上海去杭州周末两天慢游，想去灵隐寺和西湖，预算1000以内", "expected_city": "杭州", "expected_days": 2, "max_budget": 1000, "expected_pace": "relaxed", "tags": ["intercity", "must_visit"]}
+{"id": "GS-03", "query": "带父母周末去杭州玩两天，不要爬高山别太累，预算1200", "expected_city": "杭州", "expected_days": 2, "max_budget": 1200, "expected_pace": "relaxed", "tags": ["elderly", "relaxed"]}
+{"id": "GS-04", "query": "周日和周一杭州两天休闲游，预算850元", "expected_city": "杭州", "expected_days": 2, "max_budget": 850, "expected_pace": "relaxed", "tags": ["monday_closure_trap"]}
+{"id": "GS-05", "query": "南京出发去杭州周末两天一晚，想喝龙井茶逛西湖，预算1100", "expected_city": "杭州", "expected_days": 2, "max_budget": 1100, "expected_pace": "relaxed", "tags": ["intercity"]}
+{"id": "GS-06", "query": "苏州周末两天园林慢游，想去拙政园和平江路，预算800", "expected_city": "苏州", "expected_days": 2, "max_budget": 800, "expected_pace": "relaxed", "tags": ["gardens", "weekend"]}
+{"id": "GS-07", "query": "从上海坐高铁去苏州玩两天，别太赶，预算750元", "expected_city": "苏州", "expected_days": 2, "max_budget": 750, "expected_pace": "relaxed", "tags": ["intercity", "tight_budget"]}
+{"id": "GS-08", "query": "周日到周一去苏州玩两天，想看园林和博物馆，预算900", "expected_city": "苏州", "expected_days": 2, "max_budget": 900, "expected_pace": "relaxed", "tags": ["monday_closure_trap"]}
+{"id": "GS-09", "query": "大学生穷游苏州周末两天一晚，预算550以内", "expected_city": "苏州", "expected_days": 2, "max_budget": 550, "expected_pace": "moderate", "tags": ["tight_budget"]}
+{"id": "GS-10", "query": "杭州去苏州周末两天情侣慢游，看山塘街夜景，预算1000", "expected_city": "苏州", "expected_days": 2, "max_budget": 1000, "expected_pace": "relaxed", "tags": ["intercity", "couple"]}
+{"id": "GS-11", "query": "周末南京两天历史人文游，别太赶，预算900", "expected_city": "南京", "expected_days": 2, "max_budget": 900, "expected_pace": "relaxed", "tags": ["history", "weekend"]}
+{"id": "GS-12", "query": "周日周一去南京玩两天，想去南京博物院和玄武湖，预算850", "expected_city": "南京", "expected_days": 2, "max_budget": 850, "expected_pace": "relaxed", "tags": ["monday_closure_trap"]}
+{"id": "GS-13", "query": "从上海去南京周末两天，逛总统府鸡鸣寺夫子庙，预算1100", "expected_city": "南京", "expected_days": 2, "max_budget": 1100, "expected_pace": "moderate", "tags": ["intercity"]}
+{"id": "GS-14", "query": "苏州出发去南京两天一晚轻松游，预算950元", "expected_city": "南京", "expected_days": 2, "max_budget": 950, "expected_pace": "relaxed", "tags": ["intercity"]}
+{"id": "GS-15", "query": "南京本地周末一日游，逛钟山和老门东，预算200", "expected_city": "南京", "expected_days": 1, "max_budget": 200, "expected_pace": "moderate", "tags": ["one_day", "tight_budget"]}
+{"id": "GS-16", "query": "上海周末两天海派建筑Citywalk和外滩夜景，别太赶，预算900", "expected_city": "上海", "expected_days": 2, "max_budget": 900, "expected_pace": "relaxed", "tags": ["citywalk"]}
+{"id": "GS-17", "query": "从杭州去上海周末两天休闲逛展看江景，预算1100", "expected_city": "上海", "expected_days": 2, "max_budget": 1100, "expected_pace": "relaxed", "tags": ["intercity"]}
+{"id": "GS-18", "query": "周日周一上海两天慢游，逛武康路外滩和博物馆，预算1000", "expected_city": "上海", "expected_days": 2, "max_budget": 1000, "expected_pace": "relaxed", "tags": ["monday_closure_trap"]}
+{"id": "GS-19", "query": "上海同城周末一日Citywalk，武康路到外滩，预算200以内", "expected_city": "上海", "expected_days": 1, "max_budget": 200, "expected_pace": "relaxed", "tags": ["one_day"]}
+{"id": "GS-20", "query": "苏州去上海周末两天拍照打卡慢游，预算950", "expected_city": "上海", "expected_days": 2, "max_budget": 950, "expected_pace": "relaxed", "tags": ["intercity"]}
+{"id": "GS-21", "query": "成都周末两天巴适慢生活，看大熊猫喝盖碗茶吃火锅，预算900", "expected_city": "成都", "expected_days": 2, "max_budget": 900, "expected_pace": "relaxed", "tags": ["food", "panda"]}
+{"id": "GS-22", "query": "从重庆坐高铁去成都周末玩两天，别太赶，预算1100", "expected_city": "成都", "expected_days": 2, "max_budget": 1100, "expected_pace": "relaxed", "tags": ["intercity"]}
+{"id": "GS-23", "query": "带小朋友周末成都两天亲子游，必去大熊猫基地和杜甫草堂，预算1000", "expected_city": "成都", "expected_days": 2, "max_budget": 1000, "expected_pace": "relaxed", "tags": ["family"]}
+{"id": "GS-24", "query": "成都三天两晚深度人文美食慢游，预算1300", "expected_city": "成都", "expected_days": 3, "max_budget": 1300, "expected_pace": "relaxed", "tags": ["three_days"]}
+{"id": "GS-25", "query": "周日周一成都两天休闲逛吃，武侯祠锦里人民公园，预算800", "expected_city": "成都", "expected_days": 2, "max_budget": 800, "expected_pace": "relaxed", "tags": ["monday_closure_trap"]}
+{"id": "GS-26", "query": "北京周末两天中轴线与皇家园林游，故宫景山颐和园，预算1200", "expected_city": "北京", "expected_days": 2, "max_budget": 1200, "expected_pace": "moderate", "tags": ["heritage"]}
+{"id": "GS-27", "query": "周日和周一北京两天游，想看皇家园林和胡同别太赶，预算1100", "expected_city": "北京", "expected_days": 2, "max_budget": 1100, "expected_pace": "relaxed", "tags": ["monday_closure_trap"]}
+{"id": "GS-28", "query": "带父母去北京三天慢节奏游览中轴线和颐和园，预算1800", "expected_city": "北京", "expected_days": 3, "max_budget": 1800, "expected_pace": "relaxed", "tags": ["elderly", "three_days"]}
+{"id": "GS-29", "query": "北京同城周末一日游，故宫景山什刹海慢步，预算260", "expected_city": "北京", "expected_days": 1, "max_budget": 260, "expected_pace": "relaxed", "tags": ["one_day"]}
+{"id": "GS-30", "query": "北京周末两天穷游打卡天坛景山什刹海颐和园，预算850", "expected_city": "北京", "expected_days": 2, "max_budget": 850, "expected_pace": "moderate", "tags": ["tight_budget"]}
+{"id": "GS-31", "query": "厦门周末两天看海慢游，想去鼓浪屿和环岛路看日落，预算950", "expected_city": "厦门", "expected_days": 2, "max_budget": 950, "expected_pace": "relaxed", "tags": ["coastal", "weekend"]}
+{"id": "GS-32", "query": "从深圳去厦门周末两天一晚看海吃小吃，别太赶，预算1350", "expected_city": "厦门", "expected_days": 2, "max_budget": 1350, "expected_pace": "relaxed", "tags": ["intercity"]}
+{"id": "GS-33", "query": "情侣厦门三天两晚浪漫海岛植物园慢游，预算1500", "expected_city": "厦门", "expected_days": 3, "max_budget": 1500, "expected_pace": "relaxed", "tags": ["couple", "three_days"]}
+{"id": "GS-34", "query": "厦门两天低预算文艺拍照游，植物园沙坡尾中山路，预算750", "expected_city": "厦门", "expected_days": 2, "max_budget": 750, "expected_pace": "relaxed", "tags": ["tight_budget"]}
+{"id": "GS-35", "query": "带爸妈厦门周末两天轻松游，逛鼓浪屿和南普陀，预算1000", "expected_city": "厦门", "expected_days": 2, "max_budget": 1000, "expected_pace": "relaxed", "tags": ["elderly"]}
+{"id": "GS-36", "query": "长沙周末两天逛吃慢游，岳麓山橘子洲五一广场，预算800", "expected_city": "长沙", "expected_days": 2, "max_budget": 800, "expected_pace": "relaxed", "tags": ["food", "weekend"]}
+{"id": "GS-37", "query": "从武汉坐高铁去长沙周末两天吃湘菜喝茶颜，预算1050", "expected_city": "长沙", "expected_days": 2, "max_budget": 1050, "expected_pace": "relaxed", "tags": ["intercity"]}
+{"id": "GS-38", "query": "周日和周一长沙两天游，想去湖南博物院和橘子洲，预算850", "expected_city": "长沙", "expected_days": 2, "max_budget": 850, "expected_pace": "relaxed", "tags": ["monday_closure_trap"]}
+{"id": "GS-39", "query": "广州出发去长沙周末两天高铁逛吃，别太赶，预算1350", "expected_city": "长沙", "expected_days": 2, "max_budget": 1350, "expected_pace": "relaxed", "tags": ["intercity"]}
+{"id": "GS-40", "query": "大学生长沙周末两天穷游打卡橘子洲太平街，预算550", "expected_city": "长沙", "expected_days": 2, "max_budget": 550, "expected_pace": "moderate", "tags": ["tight_budget"]}
+{"id": "GS-41", "query": "西安周末两天秦唐古迹游，兵马俑大唐不夜城西安城墙，预算1000", "expected_city": "西安", "expected_days": 2, "max_budget": 1000, "expected_pace": "moderate", "tags": ["history"]}
+{"id": "GS-42", "query": "周日周一西安两天慢游，想看博物馆和骑城墙看日落，预算900", "expected_city": "西安", "expected_days": 2, "max_budget": 900, "expected_pace": "relaxed", "tags": ["monday_closure_trap"]}
+{"id": "GS-43", "query": "从郑州去西安周末两天高铁游，看兵马俑大雁塔吃泡馍，预算1350", "expected_city": "西安", "expected_days": 2, "max_budget": 1350, "expected_pace": "moderate", "tags": ["intercity"]}
+{"id": "GS-44", "query": "西安三天两晚轻松深度游，兵马俑城墙大雁塔美食，预算1400", "expected_city": "西安", "expected_days": 3, "max_budget": 1400, "expected_pace": "relaxed", "tags": ["three_days"]}
+{"id": "GS-45", "query": "带长辈西安周末两天不赶路行程，城墙大雁塔不夜城，预算1000", "expected_city": "西安", "expected_days": 2, "max_budget": 1000, "expected_pace": "relaxed", "tags": ["elderly"]}
+{"id": "GS-46", "query": "青岛周末两天看海喝啤酒慢游，栈桥信号山小麦岛日落，预算850", "expected_city": "青岛", "expected_days": 2, "max_budget": 850, "expected_pace": "relaxed", "tags": ["coastal", "weekend"]}
+{"id": "GS-47", "query": "从北京坐高铁去青岛周末两天看海散心，预算1500", "expected_city": "青岛", "expected_days": 2, "max_budget": 1500, "expected_pace": "relaxed", "tags": ["intercity"]}
+{"id": "GS-48", "query": "青岛三天两晚老城红瓦绿树与海滨草坪慢游，预算1250", "expected_city": "青岛", "expected_days": 3, "max_budget": 1250, "expected_pace": "relaxed", "tags": ["three_days"]}
+{"id": "GS-49", "query": "大学生青岛周末两天穷游看海喂海鸥逛八大关，预算600", "expected_city": "青岛", "expected_days": 2, "max_budget": 600, "expected_pace": "relaxed", "tags": ["tight_budget"]}
+{"id": "GS-50", "query": "周末杭州三天深度慢游，西湖灵隐龙井大运河西溪，预算1400", "expected_city": "杭州", "expected_days": 3, "max_budget": 1400, "expected_pace": "relaxed", "tags": ["three_days", "relaxed"]}

@@ -50,7 +50,7 @@ async def _amap_poi_live(req: POISearchRequest) -> POISearchOutput:
         "page": 1,
         "extensions": "all",
     }
-    async with httpx.AsyncClient(timeout=settings.mcp_tool_timeout_seconds) as client:
+    async with httpx.AsyncClient(timeout=settings.mcp_tool_timeout_seconds, trust_env=False) as client:
         resp = await client.get("https://restapi.amap.com/v3/place/text", params=params)
         resp.raise_for_status()
         payload = resp.json()
