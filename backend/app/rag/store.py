@@ -217,8 +217,6 @@ class HybridVectorStore:
                     ]
 
         candidates = [c for c in self._local_chunks.values() if (not city or c.city == city)]
-        if not candidates and city:
-            candidates = list(self._local_chunks.values())
         if not candidates:
             return []
 

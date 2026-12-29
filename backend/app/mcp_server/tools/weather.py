@@ -34,7 +34,25 @@ async def _amap_weather_live(req: WeatherQueryRequest) -> WeatherQueryOutput:
         resp.raise_for_status()
         body = resp.json()
 
-    forecasts_raw = body.get("forecasts") or []
+        forecasts_raw = body.get("forecasts") or []
+        # Scenic towns (e.g. 乌镇 / 莫干山) lack their own weather adcode; resolve parent county adcode via place search
+        if not forecasts_raw:
+            await amap_rate_limiter.acquire()
+            r_pl = await client.get(
+                "https://restapi.amap.com/v3/place/text",
+                params={"key": settings.amap_api_key, "keywords": city_norm, "types": "190100|110000", "offset": 1, "page": 1},
+            )
+            pois = r_pl.json().get("pois") or []
+            parent_adcode = str(pois[0].get("adcode") or pois[0].get("adname") or "") if pois else ""
+            if parent_adcode:
+                await amap_rate_limiter.acquire()
+                resp = await client.get(
+                    "https://restapi.amap.com/v3/weather/weatherInfo",
+                    params={"key": settings.amap_api_key, "city": parent_adcode, "extensions": "all"},
+                )
+                resp.raise_for_status()
+                body = resp.json()
+                forecasts_raw = body.get("forecasts") or []
     if str(body.get("status")) != "1" or not forecasts_raw:
         raise RuntimeError(f"Amap weather error: {body.get('info', 'empty forecasts')}")
 

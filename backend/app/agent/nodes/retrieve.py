@@ -4,14 +4,16 @@ import asyncio
 import json
 import logging
 import time
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 from app.agent.nodes.clarify import safe_emit
 from app.agent.state import TravelAgentState
 from app.core.llm import LLMUsageMetrics, llm_gateway
+from app.mcp_server.catalog import haversine_km
 from app.mcp_server.client import mcp_client
 from app.mcp_server.schemas import POIResultItem, RoutePlanOutput
+from app.mcp_server.tools.amap_poi import poi_dedup_stem
 from app.observability.langfuse_tracer import tracer
 from app.rag.pipeline import rag_pipeline
 from app.schemas.domain import (
@@ -99,6 +101,8 @@ async def _synthesize_itinerary_with_llm(
                     "transit_from_prev_mode": s.transit_from_prev_mode,
                     "transit_from_prev_minutes": s.transit_from_prev_minutes,
                     "transit_cost_cny": s.transit_cost_cny,
+                    "highlights": s.highlights,
+                    "reservation_tip": s.reservation_tip,
                     "evidence_ids": s.evidence_ids,
                 }
                 for s in d.stops
@@ -147,10 +151,24 @@ async def _synthesize_itinerary_with_llm(
         fast=False,
         callbacks=callbacks,
     )
+    itinerary.start_date = outline.start_date
     itinerary.budget_limit_cny = budget_limit
     itinerary.pace = constraints.pace
-    if intercity_legs and not itinerary.intercity_legs:
+    if intercity_legs:
         itinerary.intercity_legs = intercity_legs
+    for idx, d_plan in enumerate(itinerary.daily_plans):
+        if idx < len(outline.daily_outlines):
+            d_plan.day_index = outline.daily_outlines[idx].day_index
+            d_plan.date_str = outline.daily_outlines[idx].date_str
+            d_plan.weekday_cn = outline.daily_outlines[idx].weekday_cn
+        for st_idx, stop in enumerate(d_plan.stops, start=1):
+            stop.stop_index = st_idx
+            if not (stop.highlights or "").strip():
+                for eid in stop.evidence_ids:
+                    ev_obj = evidences.get(eid)
+                    if ev_obj and ev_obj.structured_data.get("highlights"):
+                        stop.highlights = str(ev_obj.structured_data["highlights"])
+                        break
     return itinerary, metrics
 
 
@@ -201,10 +219,16 @@ def _build_offline_fallback_itinerary(
         day_stops_raw = selected_per_day[d_i]
         w_item = weather_forecasts[min(d_i, len(weather_forecasts) - 1)]
         cursor_min = 9 * 60
+        day_close_cap = 21 * 60
         if d_i == 0 and intercity_legs:
             arr_parts = intercity_legs[0].arrive_time.split(":")
             arr_min = int(arr_parts[0]) * 60 + int(arr_parts[1]) + 35
             cursor_min = max(cursor_min, arr_min)
+        if d_i == outline.days - 1 and len(intercity_legs) >= 2:
+            dep_parts = intercity_legs[-1].depart_time.split(":")
+            ret_dep_min = int(dep_parts[0]) * 60 + int(dep_parts[1]) - 50
+            if ret_dep_min > cursor_min + 60:
+                day_close_cap = min(day_close_cap, ret_dep_min)
 
         stops_built: list[ItineraryStop] = []
         used_active_min = 0
@@ -234,13 +258,14 @@ def _build_offline_fallback_itinerary(
 
             window = parse_opening_window(poi.opening_hours)
             open_m, close_m = window if window else (0, 1440)
+            effective_close = min(close_m, day_close_cap)
             start_min = max(arrival_min, open_m)
 
             remaining_pace = max(45, pace_cap - used_active_min - transit_min)
-            max_before_close = max(45, close_m - start_min)
+            max_before_close = max(45, effective_close - start_min)
             visit_min = min(poi.suggested_visit_minutes, remaining_pace, max_before_close)
 
-            if start_min + visit_min > close_m:
+            if start_min + visit_min > effective_close:
                 continue
 
             end_min = start_min + visit_min
@@ -328,25 +353,48 @@ async def parallel_retrieve_node(state: TravelAgentState) -> dict[str, Any]:
                 is_monday = date.fromisoformat(day_out.date_str).weekday() == 0
             except ValueError:
                 is_monday = day_out.weekday_cn == "周一"
-        kw = " ".join(day_out.candidate_pois) if (day_out.candidate_pois and retry_count == 0) else "旅游景点"
-        poi_tasks.append(
-            mcp_client.search_pois(
-                city=outline.destination,
-                keywords=kw,
-                exclude_monday_closed=(is_monday and retry_count > 0),
-                limit=8,
+        if day_out.candidate_pois and retry_count == 0:
+            # Query each DeepSeek-V3 landmark individually in Amap so multi-word queries don't miss iconic spots!
+            for cand_poi in day_out.candidate_pois[:3]:
+                poi_tasks.append(
+                    mcp_client.search_pois(
+                        city=outline.destination,
+                        keywords=cand_poi,
+                        exclude_monday_closed=(is_monday and retry_count > 0),
+                        limit=3,
+                    )
+                )
+        else:
+            poi_tasks.append(
+                mcp_client.search_pois(
+                    city=outline.destination,
+                    keywords="风景名胜 旅游景点",
+                    exclude_monday_closed=(is_monday and retry_count > 0),
+                    limit=8,
+                )
             )
+    # Also fetch general top landmarks backup pool
+    poi_tasks.append(
+        mcp_client.search_pois(
+            city=outline.destination,
+            keywords="风景名胜 旅游景点",
+            limit=8,
         )
+    )
 
     weather_task = mcp_client.get_weather(
         city=outline.destination,
         start_date=outline.start_date,
         days=outline.days,
     )
+    return_date_str = (
+        date.fromisoformat(outline.start_date) + timedelta(days=max(0, outline.days - 1))
+    ).isoformat()
     ticket_task = mcp_client.query_tickets(
         origin=outline.origin or constraints.origin,
         destination=outline.destination,
         travel_date=outline.start_date,
+        return_date=return_date_str,
     )
     rag_task = rag_pipeline.search(
         query=raw_query,
@@ -384,12 +432,16 @@ async def parallel_retrieve_node(state: TravelAgentState) -> dict[str, Any]:
     meal_benchmark = 105.0
 
     poi_counter = 1
+    seen_global_stems: set[str] = set()
     for env in poi_envelopes:
         hotel_benchmark = env.data.hotel_avg_cny
         meal_benchmark = env.data.daily_meal_cny
         for item in env.data.items:
-            if item.name in poi_pool_by_name:
+            stem = poi_dedup_stem(outline.destination, item.name)
+            if item.name in poi_pool_by_name or (stem and stem in seen_global_stems):
                 continue
+            if stem:
+                seen_global_stems.add(stem)
             ev_id = f"POI-{poi_counter:02d}"
             poi_counter += 1
             closed_note = "（周一闭馆）" if 0 in item.closed_weekdays else ""
@@ -433,16 +485,19 @@ async def parallel_retrieve_node(state: TravelAgentState) -> dict[str, Any]:
     intercity_legs: list[IntercityLeg] = []
     if not ticket_env.data.same_city and ticket_env.data.recommended is not None:
         tk = ticket_env.data.recommended
+        ret_price = tk.return_price_cny if tk.return_price_cny > 0 else tk.one_way_price_cny
+        ret_dur = tk.return_duration_minutes if tk.return_duration_minutes > 0 else tk.duration_minutes
         tk_ev_id = "TICKET-01"
+        note_suffix = f"。{tk.transfer_note}" if tk.transfer_note else ""
         evidences[tk_ev_id] = EvidenceItem(
             evidence_id=tk_ev_id,
             source_type="ticket",
-            source_name=f"高铁票务 MCP ({ticket_env.provider})",
-            title=f"{ticket_env.data.origin} ⇄ {ticket_env.data.destination} 高铁时刻与票价",
+            source_name=f"城际交通 MCP ({ticket_env.provider})",
+            title=f"{ticket_env.data.origin} ⇄ {ticket_env.data.destination} 实查交通与换乘方案",
             snippet=(
                 f"去程 {tk.train_no} ({tk.depart_station} {tk.depart_time} -> {tk.arrive_station} {tk.arrive_time}, "
-                f"{tk.duration_minutes}分钟, 二等座 {tk.one_way_price_cny}元)；"
-                f"返程 {tk.return_train_no} (往返合计 {tk.round_trip_price_cny}元)"
+                f"{tk.duration_minutes}分钟, {tk.mode} {tk.one_way_price_cny}元)；"
+                f"返程 {tk.return_train_no} ({tk.return_depart_time} -> {tk.return_arrive_time}, {ret_price}元，往返合计 {tk.round_trip_price_cny}元){note_suffix}"
             ),
             structured_data=tk.model_dump(),
             cached=ticket_env.cached,
@@ -460,18 +515,19 @@ async def parallel_retrieve_node(state: TravelAgentState) -> dict[str, Any]:
                 arrive_time=tk.arrive_time,
                 duration_minutes=tk.duration_minutes,
                 price_cny=tk.one_way_price_cny,
+                transfer_detail=tk.transfer_note,
                 evidence_id=tk_ev_id,
             ),
             IntercityLeg(
                 direction="return",
-                mode=tk.mode,
+                mode=tk.return_mode or tk.mode,
                 train_or_flight_no=tk.return_train_no,
                 depart_station=tk.arrive_station,
                 arrive_station=tk.depart_station,
                 depart_time=tk.return_depart_time,
                 arrive_time=tk.return_arrive_time,
-                duration_minutes=tk.duration_minutes,
-                price_cny=tk.one_way_price_cny,
+                duration_minutes=ret_dur,
+                price_cny=ret_price,
                 evidence_id=tk_ev_id,
             ),
         ]
@@ -494,18 +550,31 @@ async def parallel_retrieve_node(state: TravelAgentState) -> dict[str, Any]:
     used_poi_names: set[str] = set()
     selected_per_day: list[list[tuple[POIResultItem, str]]] = []
 
+    def _within_same_day_cluster(existing: list[tuple[POIResultItem, str]], cand_p: POIResultItem) -> bool:
+        if not existing or not cand_p.location or not existing[0][0].location:
+            return True
+        # Prevent cross-bay / opposite-end-of-city 3-hour bus rides on the same day (> 28 km straight-line)
+        return haversine_km(existing[0][0].location, cand_p.location) <= 28.0
+
     for day_out in outline.daily_outlines:
         wd = date.fromisoformat(day_out.date_str).weekday() if day_out.date_str else 5
         day_selected: list[tuple[POIResultItem, str]] = []
 
         for cand_name in day_out.candidate_pois:
+            cand_stem = poi_dedup_stem(outline.destination, cand_name)
             matched = next(
                 (
                     (p, eid)
                     for (p, eid) in all_pois_ordered
                     if p.name not in used_poi_names
                     and wd not in p.closed_weekdays
-                    and (cand_name in p.name or p.name in cand_name or cand_name[:2] in p.name)
+                    and _within_same_day_cluster(day_selected, p)
+                    and (
+                        cand_name in p.name
+                        or p.name in cand_name
+                        or (cand_stem and len(cand_stem) >= 2 and cand_stem in p.name)
+                        or cand_name[:2] in p.name
+                    )
                 ),
                 None,
             )
@@ -520,7 +589,9 @@ async def parallel_retrieve_node(state: TravelAgentState) -> dict[str, Any]:
         remaining_pool = [
             (p, eid)
             for (p, eid) in all_pois_ordered
-            if p.name not in used_poi_names and wd not in p.closed_weekdays
+            if p.name not in used_poi_names
+            and wd not in p.closed_weekdays
+            and _within_same_day_cluster(day_selected, p)
         ]
         if tight_budget_mode:
             remaining_pool.sort(key=lambda x: x[0].ticket_cost_cny)

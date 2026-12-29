@@ -73,13 +73,19 @@ async def mcp_weather_forecast(
     return res.model_dump()
 
 
-@mcp.tool(name="intercity_ticket_query", description="查询出发地与目的地间高铁列车时刻、历时与往返二等座票价")
+@mcp.tool(name="intercity_ticket_query", description="查询出发地与目的地间12306实时车次票价，无直达火车时自动规划高铁中转或高德城际大巴/打车接驳")
 async def mcp_query_tickets(
     origin: str,
     destination: str,
     travel_date: str = "",
+    return_date: str = "",
 ) -> dict[str, Any]:
-    req = TicketQueryRequest(origin=origin, destination=destination, travel_date=travel_date)
+    req = TicketQueryRequest(
+        origin=origin,
+        destination=destination,
+        travel_date=travel_date,
+        return_date=return_date,
+    )
     res = await query_tickets_tool(req)
     return res.model_dump()
 

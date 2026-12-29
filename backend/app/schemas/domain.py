@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import date, timedelta
 from typing import Any, Literal
 
@@ -133,6 +134,7 @@ class IntercityLeg(BaseModel):
     arrive_time: str = ""
     duration_minutes: int = 0
     price_cny: float = 0.0
+    transfer_detail: str = ""
     evidence_id: str = ""
 
 
@@ -199,7 +201,132 @@ class NodeTraceSpan(BaseModel):
     timestamp: str = ""
 
 
+_CN_WEEKDAY_TO_INT: dict[str, int] = {
+    "一": 0,
+    "二": 1,
+    "三": 2,
+    "四": 3,
+    "五": 4,
+    "六": 5,
+    "日": 6,
+    "天": 6,
+}
+
+
 def resolve_upcoming_saturday(today: date | None = None) -> date:
     base = today or date.today()
     days_ahead = (5 - base.weekday()) % 7
     return base if days_ahead == 0 else base + timedelta(days=days_ahead)
+
+
+def resolve_upcoming_weekday(target_weekday: int, today: date | None = None, next_week: bool = False) -> date:
+    base = today or date.today()
+    if next_week:
+        # Start of next Monday-based calendar week + target_weekday
+        days_to_next_monday = 7 - base.weekday()
+        return base + timedelta(days=days_to_next_monday + target_weekday)
+    days_ahead = (target_weekday - base.weekday()) % 7
+    return base if days_ahead == 0 else base + timedelta(days=days_ahead)
+
+
+def parse_natural_date_and_days(raw_query: str, today: date | None = None) -> tuple[str, int, bool]:
+    """Deterministically resolve Chinese natural-language date expressions using real calendar math.
+
+    Returns `(start_date_iso, inferred_days, calendar_locked)`:
+    When `calendar_locked` is True, Python calendar arithmetic takes precedence over LLM date guesses.
+    """
+    q = raw_query.strip()
+    base = today or date.today()
+    sat = resolve_upcoming_saturday(base)
+
+    inferred_days = 0
+    day_cn_map = {"一": 1, "两": 2, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7}
+    m_day_num = re.search(r"(\d+)\s*[天日](?:游|\b|一|两|二|三|四|五|晚|\s|，|,|。|$)", q)
+    if not m_day_num:
+        m_day_num = re.search(r"玩\s*(\d+)\s*[天日]", q)
+    m_day_cn = re.search(r"([一两二三四五六七])\s*[天日]", q)
+    if m_day_num:
+        inferred_days = min(14, max(1, int(m_day_num.group(1))))
+    elif m_day_cn:
+        inferred_days = day_cn_map.get(m_day_cn.group(1), 0)
+
+    # 1. Explicit ISO date YYYY-MM-DD or YYYY/MM/DD or YYYY年M月D日
+    m_iso = re.search(r"(202\d)[-/年](\d{1,2})[-/月](\d{1,2})[日号]?", q)
+    if m_iso:
+        try:
+            dt = date(int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3)))
+            return dt.isoformat(), inferred_days, True
+        except ValueError:
+            pass
+
+    # 2. Explicit M月D日/号
+    m_md = re.search(r"(?<!\d)(\d{1,2})月(\d{1,2})[日号]", q)
+    if m_md:
+        month, day_num = int(m_md.group(1)), int(m_md.group(2))
+        for yr in (base.year, base.year + 1):
+            try:
+                dt = date(yr, month, day_num)
+                if dt >= base - timedelta(days=1):
+                    return dt.isoformat(), inferred_days, True
+            except ValueError:
+                continue
+
+    # 3. Relative day offsets: 今天 / 明天 / 后天 / 大后天
+    for kw, offset in (("大后天", 3), ("后天", 2), ("明天", 1), ("今天", 0)):
+        if kw in q:
+            return (base + timedelta(days=offset)).isoformat(), inferred_days, True
+
+    # 4. Weekday range or compound sequence: e.g. 周末周一周二 (4d), 周五周末 (3d), 周六周末 (2d), 周日周一 (2d), 周三到周五 (3d)
+    is_next_wk = "下周" in q or "下个周" in q or "下星期" in q
+
+    # Check compound "周末 + 周一/周二..." or "周五 + 周末"
+    if "周末" in q:
+        extra_after = re.findall(r"周末[和与及加、\s]*(?:(?:周|星期|礼拜)[一二三四五六日天][和与及加、\s]*)+", q)
+        if extra_after:
+            tail_wds = [_CN_WEEKDAY_TO_INT[c] for c in re.findall(r"(?:周|星期|礼拜)([一二三四五六日天])", extra_after[0])]
+            if tail_wds:
+                start_dt = resolve_upcoming_weekday(5, base, next_week=("下周末" in q))
+                span_days = ((tail_wds[-1] - 5) % 7) + 1
+                return start_dt.isoformat(), (inferred_days or max(2, span_days)), True
+        if re.search(r"(?:周|星期|礼拜)五[和与及加、到至\s]*周末", q):
+            start_dt = resolve_upcoming_weekday(4, base, next_week=is_next_wk)
+            return start_dt.isoformat(), (inferred_days or 3), True
+
+    if any(k in q for k in ("周日周一", "周日和周一", "周日到周一", "星期日和星期一", "周天周一")) and "周二" not in q:
+        start_dt = resolve_upcoming_weekday(6, base, next_week=is_next_wk)
+        return start_dt.isoformat(), (inferred_days or 2), True
+
+    if any(k in q for k in ("周六周末", "周六周日", "周六和周日", "周六到周日", "双休")) and "周一" not in q:
+        start_dt = resolve_upcoming_weekday(5, base, next_week=is_next_wk)
+        return start_dt.isoformat(), (inferred_days or 2), True
+
+    all_wd_mentions = re.findall(r"(下周|本周|这周)?(?:周|星期|礼拜)([一二三四五六日天])", q)
+    if len(all_wd_mentions) >= 2:
+        w_first = _CN_WEEKDAY_TO_INT[all_wd_mentions[0][1]]
+        w_last = _CN_WEEKDAY_TO_INT[all_wd_mentions[-1][1]]
+        first_is_next = bool(all_wd_mentions[0][0] == "下周" or is_next_wk)
+        start_dt = resolve_upcoming_weekday(w_first, base, next_week=first_is_next)
+        span_days = ((w_last - w_first) % 7) + 1
+        return start_dt.isoformat(), (inferred_days or span_days), True
+
+    # 5. 下周末 / 本周末 / 这周末 / 周末
+    if "下周末" in q or "下个周末" in q:
+        start_dt = resolve_upcoming_weekday(5, base, next_week=True)
+        return start_dt.isoformat(), (inferred_days or 2), True
+
+    # 6. Single explicit weekday: 下周X / 这周X / 周X
+    m_single_wd = re.search(r"(下周|本周|这周)?(?:周|星期|礼拜)([一二三四五六日天])", q)
+    if m_single_wd:
+        w_target = _CN_WEEKDAY_TO_INT[m_single_wd.group(2)]
+        start_dt = resolve_upcoming_weekday(
+            w_target,
+            base,
+            next_week=bool(m_single_wd.group(1) == "下周"),
+        )
+        default_d = 2 if ("周末" in q and w_target == 5) else (inferred_days or (2 if w_target == 5 else 0))
+        return start_dt.isoformat(), default_d, True
+
+    if "周末" in q:
+        return sat.isoformat(), (inferred_days or 2), True
+
+    return "", inferred_days, False

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 import time
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any
 
 from langgraph.config import get_stream_writer
@@ -14,7 +14,13 @@ from app.core.cache import cache_manager
 from app.core.llm import llm_gateway
 from app.mcp_server.catalog import load_fallback_catalog
 from app.observability.langfuse_tracer import tracer
-from app.schemas.domain import ClarificationQuestion, UserConstraints, resolve_upcoming_saturday
+from app.schemas.domain import (
+    ClarificationQuestion,
+    UserConstraints,
+    parse_natural_date_and_days,
+    resolve_upcoming_saturday,
+)
+from app.validators.schedule_validator import WEEKDAY_NAMES_CN
 
 
 def safe_emit(payload: dict[str, Any]) -> None:
@@ -35,10 +41,26 @@ class ClarifyExtractionResult(BaseModel):
 KNOWN_CITIES = [
     "杭州", "苏州", "南京", "上海", "成都", "北京", "厦门", "长沙", "西安", "青岛",
     "武汉", "重庆", "广州", "深圳", "大理", "丽江", "三亚", "宁波", "无锡", "扬州",
+    "烟台", "威海", "济南", "淄博", "洛阳", "开封", "大同", "景德镇", "婺源", "黄山",
+    "桂林", "阳朔", "延吉", "哈尔滨", "沈阳", "大连", "福州", "泉州", "珠海", "海口",
 ]
 
-RELAXED_KEYWORDS = ("别太赶", "不赶", "轻松", "慢游", "休闲", "躺平", "带父母", "老人", "亲子")
+_NON_PLACE_WORDS = {
+    "哪里", "哪儿", "什么地方", "那边", "这边", "周边", "附近", "外地", "旅游", "旅行",
+    "玩玩", "逛逛", "看看", "转转", "两天", "三天", "一天", "周末", "怎么", "规划",
+}
+
+RELAXED_KEYWORDS = ("别太赶", "不赶", "轻松", "慢游", "休闲", "躺平", "带父母", "老人", "亲子", "长辈")
 INTENSIVE_KEYWORDS = ("特种兵", "紧凑", "高密度", "多逛")
+
+
+def _clean_place_candidate(raw: str) -> str:
+    cleaned = re.sub(r"(?:旅游|旅行|游玩|玩一玩|玩两天|玩三天|玩|逛逛|逛|看看|转转|市|出发)$", "", raw.strip())
+    if len(cleaned) < 2 or len(cleaned) > 7 or cleaned in _NON_PLACE_WORDS:
+        return ""
+    if any(w in cleaned for w in ("预算", "周末", "周六", "周日", "怎么", "规划", "高铁", "坐车")):
+        return ""
+    return cleaned
 
 
 def _rule_extract_constraints(raw_query: str) -> UserConstraints:
@@ -46,44 +68,39 @@ def _rule_extract_constraints(raw_query: str) -> UserConstraints:
     origin = ""
     destination = ""
 
-    route_match = re.search(r"(?:从)?([\u4e00-\u9fff]{2,5}?)(?:出发)?(?:去|到|飞|坐高铁去)([\u4e00-\u9fff]{2,5})", q)
-    if route_match:
-        c1, c2 = route_match.group(1), route_match.group(2)
-        for city in KNOWN_CITIES:
-            if city in c1:
-                origin = city
-            if city in c2:
-                destination = city
+    # 1. Explicit origin patterns: "目前在南京" / "从上海出发" / "人在北京"
+    m_orig = re.search(r"(?:目前在|现在在|人在|坐标|从|由)\s*([\u4e00-\u9fff]{2,7}?)(?:出发|过去|坐高铁|坐火车|飞|去|到|[，,。；\s]|$)", q)
+    if m_orig:
+        cand_o = _clean_place_candidate(m_orig.group(1))
+        if cand_o:
+            origin = cand_o
 
+    # 2. Explicit destination patterns: "去莱阳玩" / "到乌镇旅游" / "前往大理"
+    for pat in (
+        r"(?:想去|去|到|前往|飞往|坐高铁去|坐车去)\s*([\u4e00-\u9fff]{2,7}?)(?:玩|旅游|旅行|度假|散心|逛|待|呆|转转|看看|两天|三天|一日|一天|[，,。；\s]|$)",
+        r"([\u4e00-\u9fff]{2,6}?)(?:周末|两日|二日|三日|一日|两天|三天)(?:游|慢游|穷游|休闲游|深度游)",
+    ):
+        m_dest = re.search(pat, q)
+        if m_dest:
+            cand_d = _clean_place_candidate(m_dest.group(1))
+            if cand_d and cand_d != origin:
+                destination = cand_d
+                break
+
+    # 3. Fallback scan over known cities if regex missed colloquial phrasing without prepositions
     if not destination:
         found = [c for c in KNOWN_CITIES if c in q]
         if len(found) >= 2 and ("去" in q or "到" in q):
-            origin, destination = found[0], found[1]
+            if not origin:
+                origin = found[0]
+            destination = found[1] if found[1] != origin else found[0]
         elif found:
-            destination = found[0]
+            for f_city in found:
+                if f_city != origin:
+                    destination = f_city
+                    break
 
-    days = 0
-    day_cn_map = {"一": 1, "两": 2, "二": 2, "三": 3, "四": 4, "五": 5}
-    m_day_num = re.search(r"(\d+)\s*[天日]", q)
-    m_day_cn = re.search(r"([一两二三四五])\s*[天日]", q)
-    if m_day_num:
-        days = min(10, max(1, int(m_day_num.group(1))))
-    elif m_day_cn:
-        days = day_cn_map.get(m_day_cn.group(1), 2)
-    elif "周末" in q:
-        days = 2
-
-    sat = resolve_upcoming_saturday()
-    start_date = ""
-    m_iso = re.search(r"(202\d-\d{2}-\d{2})", q)
-    if m_iso:
-        start_date = m_iso.group(1)
-    elif "周日周一" in q or "周日和周一" in q or "周日到周一" in q:
-        start_date = (sat + timedelta(days=1)).isoformat()
-    elif "周一" in q and days <= 2:
-        start_date = (sat + timedelta(days=2)).isoformat() if days == 1 else (sat + timedelta(days=1)).isoformat()
-    elif "周末" in q or "周六" in q:
-        start_date = sat.isoformat()
+    start_date, days, _ = parse_natural_date_and_days(q)
 
     budget: float | None = None
     m_budget = re.search(r"(?:预算|人均|控制在|花|不超过)\s*(\d{3,5})", q)
@@ -257,7 +274,8 @@ def _finalize_defaults(c: UserConstraints) -> UserConstraints:
     if not out.start_date:
         out.start_date = resolve_upcoming_saturday().isoformat()
     if out.budget_cny is None or out.budget_cny <= 0:
-        out.budget_cny = 1000.0
+        # Use a higher default budget ceiling when cross-city travel is involved and user left budget unspecified
+        out.budget_cny = 1500.0 if (out.origin and out.origin != out.destination) else 1000.0
     if not out.preferences:
         out.preferences = ["自然风光", "人文古迹", "地道美食"]
     return out
@@ -272,7 +290,13 @@ async def clarify_node(state: TravelAgentState) -> dict[str, Any]:
 
     safe_emit({"event": "node.start", "node": "clarify", "label": "需求理解与反问澄清"})
 
-    cache_key = cache_manager.build_key("clarify_extract", raw_query)
+    today = date.today()
+    sat = resolve_upcoming_saturday(today)
+    sun = sat + timedelta(days=1)
+    today_wd_cn = WEEKDAY_NAMES_CN[today.weekday()]
+    det_date, det_days, calendar_locked = parse_natural_date_and_days(raw_query, today=today)
+
+    cache_key = cache_manager.build_key("clarify_extract_v2", {"q": raw_query, "today": today.isoformat()})
     cached_ext = await cache_manager.get_json(cache_key)
     p_tokens, c_tokens, cost_usd = 0, 0, 0.0
 
@@ -285,10 +309,11 @@ async def clarify_node(state: TravelAgentState) -> dict[str, Any]:
         if llm_gateway.is_configured:
             try:
                 sys_prompt = (
-                    "你是出行规划需求澄清节点。请从用户输入中提取结构化约束 UserConstraints，"
+                    "你是出行规划需求澄清节点。请从用户输入中提取结构化约束 UserConstraints（支持全国任意城市、县城、古镇或景区作为出发地与目的地），"
                     "并判断是否存在未明确的关键项（如出发城市 origin、目的地 destination、游玩天数 days、总预算 budget_cny、偏好 preferences）。\n"
-                    f"若用户说'周末'，start_date 默认设为 {resolve_upcoming_saturday().isoformat()}（若提到周日周一，则设为对应周日日期）。"
-                    "若原话包含'别太赶/轻松/慢游/带父母'，pace 必须设为 'relaxed'。生成最多 3 个简短追问及选项。"
+                    f"【系统精确万年历】今天是 {today.isoformat()}（{today_wd_cn}）；"
+                    f"最近一个周六是 {sat.isoformat()}（周六），周日是 {sun.isoformat()}（周日），下周一为 {(sun + timedelta(days=1)).isoformat()}。\n"
+                    "注意：不要猜测或编造错误的星期日期；若原话包含'别太赶/轻松/慢游/带父母'，pace 必须设为 'relaxed'。生成最多 3 个简短追问及选项。"
                 )
                 callbacks = tracer.get_langchain_callbacks(thread_id, "clarify")
                 res, metrics = await llm_gateway.generate_structured(
@@ -300,18 +325,33 @@ async def clarify_node(state: TravelAgentState) -> dict[str, Any]:
                 )
                 p_tokens, c_tokens, cost_usd = metrics.prompt_tokens, metrics.completion_tokens, metrics.cost_usd
                 merged = res.constraints
-                if not merged.start_date and rule_c.start_date:
+                # Deterministic calendar & rule guards override LLM hallucinations
+                if not merged.destination and rule_c.destination:
+                    merged.destination = rule_c.destination
+                if not merged.origin and rule_c.origin:
+                    merged.origin = rule_c.origin
+                if calendar_locked and det_date:
+                    merged.start_date = det_date
+                elif not merged.start_date and rule_c.start_date:
                     merged.start_date = rule_c.start_date
+                if det_days > 0 and (calendar_locked or not merged.days):
+                    merged.days = det_days
+                elif rule_c.days and not merged.days:
+                    merged.days = rule_c.days
                 if rule_c.budget_cny and not merged.budget_cny:
                     merged.budget_cny = rule_c.budget_cny
-                if rule_c.days and not merged.days:
-                    merged.days = rule_c.days
                 if any(k in raw_query for k in RELAXED_KEYWORDS):
                     merged.pace = "relaxed"
                 elif any(k in raw_query for k in INTENSIVE_KEYWORDS):
                     merged.pace = "intensive"
                 constraints = merged
-                questions = res.questions or _build_missing_questions(constraints)
+                questions = [
+                    q for q in (res.questions or [])
+                    if not (q.field == "origin" and constraints.origin)
+                    and not (q.field == "destination" and constraints.destination)
+                    and not (q.field == "days" and constraints.days > 0)
+                    and not (q.field == "budget_cny" and constraints.budget_cny is not None)
+                ] or _build_missing_questions(constraints)
             except Exception:
                 questions = _build_missing_questions(constraints)
         else:

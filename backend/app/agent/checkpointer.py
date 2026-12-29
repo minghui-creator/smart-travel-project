@@ -273,6 +273,60 @@ class CheckpointerManager:
                 out.append(d)
             return out
 
+    async def delete_session(self, thread_id: str) -> bool:
+        await self.initialize()
+        if self._backend == "postgresql_checkpointer" and self._pg_pool is not None:
+            async with self._pg_pool.connection() as conn:
+                cur = await conn.execute("DELETE FROM trip_sessions WHERE thread_id = %s;", (thread_id,))
+                deleted = (cur.rowcount or 0) > 0
+                for tbl in ("checkpoint_writes", "checkpoint_blobs", "checkpoints"):
+                    try:
+                        await conn.execute(f"DELETE FROM {tbl} WHERE thread_id = %s;", (thread_id,))
+                    except Exception:
+                        pass
+                return deleted
+
+        self._init_local_meta_db()
+        with sqlite3.connect(self._meta_sqlite_path) as conn:
+            cur = conn.execute("DELETE FROM trip_sessions WHERE thread_id = ?;", (thread_id,))
+            deleted = (cur.rowcount or 0) > 0
+            conn.commit()
+        if self._sqlite_conn is not None:
+            for tbl in ("writes", "checkpoints"):
+                try:
+                    await self._sqlite_conn.execute(f"DELETE FROM {tbl} WHERE thread_id = ?;", (thread_id,))
+                except Exception:
+                    pass
+            await self._sqlite_conn.commit()
+        return deleted
+
+    async def clear_all_sessions(self) -> int:
+        await self.initialize()
+        if self._backend == "postgresql_checkpointer" and self._pg_pool is not None:
+            async with self._pg_pool.connection() as conn:
+                cur = await conn.execute("DELETE FROM trip_sessions;")
+                count = cur.rowcount or 0
+                for tbl in ("checkpoint_writes", "checkpoint_blobs", "checkpoints"):
+                    try:
+                        await conn.execute(f"DELETE FROM {tbl};")
+                    except Exception:
+                        pass
+                return count
+
+        self._init_local_meta_db()
+        with sqlite3.connect(self._meta_sqlite_path) as conn:
+            cur = conn.execute("DELETE FROM trip_sessions;")
+            count = cur.rowcount or 0
+            conn.commit()
+        if self._sqlite_conn is not None:
+            for tbl in ("writes", "checkpoints"):
+                try:
+                    await self._sqlite_conn.execute(f"DELETE FROM {tbl};")
+                except Exception:
+                    pass
+            await self._sqlite_conn.commit()
+        return count
+
     async def close(self) -> None:
         if self._pg_pool is not None:
             await self._pg_pool.close()

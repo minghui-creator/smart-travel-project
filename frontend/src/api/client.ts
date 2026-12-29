@@ -90,6 +90,47 @@ export async function replayCheckpointStream(
   await consumeSSEStream(resp, callbacks);
 }
 
+export async function attachActiveTripStream(
+  threadId: string,
+  callbacks: SSECallbacks,
+): Promise<void> {
+  const resp = await fetch(`/api/v1/trips/${threadId}/events`, {
+    method: 'GET',
+  });
+  await consumeSSEStream(resp, callbacks);
+}
+
+export async function continueStrandedTripStream(
+  threadId: string,
+  callbacks: SSECallbacks,
+): Promise<void> {
+  const resp = await fetch(`/api/v1/trips/${threadId}/continue`, {
+    method: 'POST',
+  });
+  await consumeSSEStream(resp, callbacks);
+}
+
+export async function sendChatFollowUpStream(
+  threadId: string,
+  message: string,
+  callbacks: SSECallbacks,
+): Promise<void> {
+  const resp = await fetch(`/api/v1/trips/${threadId}/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message }),
+  });
+  await consumeSSEStream(resp, callbacks);
+}
+
+export async function deleteTripSession(threadId: string): Promise<void> {
+  await fetch(`/api/v1/trips/${threadId}`, { method: 'DELETE' });
+}
+
+export async function clearAllTripSessions(): Promise<void> {
+  await fetch('/api/v1/trips', { method: 'DELETE' });
+}
+
 export async function fetchHealth(): Promise<SystemHealth> {
   const r = await fetch('/api/v1/health');
   return r.json();

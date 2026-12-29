@@ -100,12 +100,14 @@ class TicketQueryRequest(BaseModel):
     origin: str
     destination: str
     travel_date: str = ""
+    return_date: str = ""
 
 
 class TicketOption(BaseModel):
     train_no: str
     return_train_no: str
     mode: str = "高铁二等座"
+    return_mode: str = ""
     depart_station: str
     arrive_station: str
     depart_time: str = "08:05"
@@ -113,12 +115,17 @@ class TicketOption(BaseModel):
     return_depart_time: str = "18:30"
     return_arrive_time: str = "19:45"
     duration_minutes: int
+    return_duration_minutes: int = 0
     one_way_price_cny: float
+    return_price_cny: float = 0.0
     round_trip_price_cny: float
+    transfer_note: str = ""
 
 
 class TicketQueryOutput(BaseModel):
     origin: str
     destination: str
     same_city: bool = False
+    route_type: Literal["direct_rail", "hub_transfer", "intercity_road", "offline_estimate"] = "direct_rail"
     recommended: TicketOption | None = None
+    alternatives: list[str] = Field(default_factory=list)

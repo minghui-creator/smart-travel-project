@@ -28,8 +28,8 @@ class Settings(BaseSettings):
     # LLM settings (OpenAI-compatible endpoint)
     llm_api_key: str = ""
     llm_base_url: str = "https://api.siliconflow.cn/v1"
-    llm_model: str = "Qwen/Qwen2.5-14B-Instruct"
-    llm_fast_model: str = "Qwen/Qwen2.5-7B-Instruct"
+    llm_model: str = "deepseek-ai/DeepSeek-V3"
+    llm_fast_model: str = "Qwen/Qwen2.5-14B-Instruct"
     llm_temperature: float = 0.2
     llm_timeout_seconds: float = 120.0
 

@@ -153,7 +153,7 @@ class AgenticRAGPipeline:
         await self.ensure_seeded()
 
         cache_key = cache_manager.build_key(
-            "rag_search",
+            "rag_search_v2",
             {"q": query, "city": city, "top_n": top_n_rerank},
         )
         cached = await cache_manager.get_json(cache_key)
@@ -196,6 +196,20 @@ class AgenticRAGPipeline:
                     cand.matched_queries.append(sub_q)
 
         pre_rerank = sorted(fused.values(), key=lambda c: c.rrf_score, reverse=True)[: top_k_recall * 2]
+        if not pre_rerank:
+            response = RAGSearchResponse(
+                original_query=query,
+                city_filter=city,
+                rewritten_queries=rewritten_queries,
+                vector_backend=vector_store.backend_name,
+                reranker_backend=reranker_service.backend_name,
+                cached=False,
+                latency_ms=round((time.perf_counter() - t0) * 1000, 2),
+                results=[],
+            )
+            await cache_manager.set_json(cache_key, response.model_dump(), ttl_seconds=1800)
+            return response
+
         rerank_query = f"{city} {query}".strip()
         final_hits = await reranker_service.rerank(rerank_query, pre_rerank, top_n=top_n_rerank)
 

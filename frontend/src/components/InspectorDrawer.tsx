@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
   AlertTriangle,
   BookOpenCheck,
@@ -55,6 +55,15 @@ export const InspectorDrawer: React.FC<Props> = ({
   isStreaming,
 }) => {
   const sortedEvidences = [...evidences].sort((a, b) => a.citation_index - b.citation_index);
+
+  useEffect(() => {
+    if (activeTab === 'citations' && highlightedCitation !== null) {
+      const el = document.getElementById(`evidence-card-${highlightedCitation}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+  }, [activeTab, highlightedCitation]);
 
   return (
     <aside className="w-96 bg-white border-l border-slate-200 flex flex-col h-full shrink-0">
@@ -252,6 +261,7 @@ export const InspectorDrawer: React.FC<Props> = ({
                   const isHighlighted = highlightedCitation === ev.citation_index;
                   return (
                     <div
+                      id={`evidence-card-${ev.citation_index}`}
                       key={ev.evidence_id}
                       className={`p-3 rounded-xl border transition ${
                         isHighlighted

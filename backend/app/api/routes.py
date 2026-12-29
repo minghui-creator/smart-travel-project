@@ -36,6 +36,10 @@ class ReplayCheckpointRequest(BaseModel):
     outline_override: dict[str, Any] | None = None
 
 
+class ChatFollowUpRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=1000, description="同会话追问或行程修改指令")
+
+
 class KBSearchRequest(BaseModel):
     query: str
     city: str = ""
@@ -191,10 +195,46 @@ async def stream_replay_trip(thread_id: str, req: ReplayCheckpointRequest) -> Ev
     return EventSourceResponse(generator)
 
 
+@router.get("/trips/{thread_id}/events")
+async def stream_attach_trip_events(thread_id: str) -> EventSourceResponse:
+    """Re-attach to an in-flight background LangGraph run after browser refresh."""
+    return EventSourceResponse(trip_service.stream_attach_active_run(thread_id))
+
+
+@router.post("/trips/{thread_id}/continue")
+async def stream_continue_trip(thread_id: str) -> EventSourceResponse:
+    """Continue a stranded mid-pipeline checkpoint without losing completed steps."""
+    return EventSourceResponse(trip_service.stream_continue_stranded_trip(thread_id))
+
+
+@router.post("/trips/{thread_id}/chat")
+async def stream_chat_trip_followup(thread_id: str, req: ChatFollowUpRequest) -> EventSourceResponse:
+    """Multi-turn conversational Q&A and incremental itinerary modification in the active session."""
+    return EventSourceResponse(trip_service.stream_chat_followup(thread_id=thread_id, user_message=req.message))
+
+
 @router.get("/trips")
 async def list_trip_sessions(limit: int = 30) -> dict[str, Any]:
     sessions = await checkpointer_manager.list_sessions(limit=limit)
+    for item in sessions:
+        tid = str(item.get("thread_id", ""))
+        if trip_service.is_thread_running(tid):
+            item["status"] = "running"
+        elif item.get("status") == "running":
+            item["status"] = "interrupted_mid_run"
     return {"items": sessions}
+
+
+@router.delete("/trips/{thread_id}")
+async def delete_trip_session(thread_id: str) -> dict[str, Any]:
+    deleted = await trip_service.cancel_and_delete_trip(thread_id)
+    return {"deleted": deleted, "thread_id": thread_id}
+
+
+@router.delete("/trips")
+async def clear_all_trip_sessions() -> dict[str, Any]:
+    cleared = await trip_service.cancel_and_clear_all()
+    return {"cleared": cleared}
 
 
 @router.get("/trips/{thread_id}")

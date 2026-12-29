@@ -62,6 +62,10 @@ async def test_fastapi_health_rag_mcp_and_sse_trip_flow() -> None:
         assert ckpt_resp.status_code == 200
         assert len(ckpt_resp.json()["checkpoints"]) >= 3
 
+        del_resp = await client.delete(f"/api/v1/trips/{thread_id}")
+        assert del_resp.status_code == 200
+        assert del_resp.json()["deleted"] is True
+
     await checkpointer_manager.close()
     await vector_store.close()
     await cache_manager.close()

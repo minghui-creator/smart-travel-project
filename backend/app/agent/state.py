@@ -34,6 +34,9 @@ class TravelAgentState(TypedDict, total=False):
     # Node 5: generate_report
     final_report_markdown: str
 
+    # Multi-turn conversation history persisted in Checkpointer
+    chat_messages: list[dict[str, Any]]
+
     # Telemetry
     current_node: str
     node_traces: list[dict[str, Any]]

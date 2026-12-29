@@ -81,11 +81,6 @@ class BM25Retriever:
             if score > 0:
                 paired.append((chunk, score))
 
-        if not paired and city:
-            for chunk, raw_score in zip(self._chunks, scores):
-                if float(raw_score) > 0:
-                    paired.append((chunk, float(raw_score)))
-
         paired.sort(key=lambda item: item[1], reverse=True)
         return paired[:top_k]
 

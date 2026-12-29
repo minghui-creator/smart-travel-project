@@ -54,6 +54,8 @@ def build_deterministic_cited_markdown(
                 f"{leg.depart_station} `{leg.depart_time}` → {leg.arrive_station} `{leg.arrive_time}` "
                 f"（历时 {leg.duration_minutes} 分钟，票价 **{leg.price_cny:.0f} 元**）{badge}"
             )
+            if leg.transfer_detail:
+                lines.append(f"  - **换乘与备选说明**：{leg.transfer_detail}")
         lines.append("")
 
     lines.append("## 二、分日详细行程与溯源安排")
@@ -103,8 +105,15 @@ def build_deterministic_cited_markdown(
             lines.append(
                 f"- **`{stop.start_time} - {stop.end_time}` ｜ {stop.poi_name}**（{price_str}，建议游玩 {stop.visit_minutes} 分钟，开放时间 `{stop.opening_hours}`）{poi_cites}"
             )
-            tip_part = f"。*{stop.reservation_tip}*" if stop.reservation_tip else ""
-            lines.append(f"  - **亮点与贴士**：{stop.highlights}{tip_part}")
+            hl_clean = (stop.highlights or "").strip()
+            rt_clean = (stop.reservation_tip or "").strip()
+            if hl_clean or rt_clean:
+                if hl_clean and rt_clean:
+                    lines.append(f"  - **亮点与贴士**：{hl_clean}。*{rt_clean}*")
+                elif hl_clean:
+                    lines.append(f"  - **亮点与贴士**：{hl_clean}")
+                else:
+                    lines.append(f"  - **游览贴士**：*{rt_clean}*")
 
         hotel_text = (
             f"住宿建议 **{day.hotel_area}**（预估 **{day.hotel_cost_cny:.0f} 元/晚**）。"
@@ -121,7 +130,7 @@ def build_deterministic_cited_markdown(
     lines.append("| 费用分项 | 预估金额（元） | 校验说明 |")
     lines.append("| :--- | :---: | :--- |")
     lines.append(f"| 城际大交通 | {cb.get('intercity_transport', 0):.0f} | 往返高铁/城际二等座票价 |")
-    lines.append(f"| 酒店住宿 | {cb.get('accommodation', 0):.0f} | 地铁沿线舒适型住宿 {max(0, itinerary.days - 1)} 晚 |")
+    lines.append(f"| 酒店住宿 | {cb.get('accommodation', 0):.0f} | 核心商圈/交通便利舒适型住宿 {max(0, itinerary.days - 1)} 晚 |")
     lines.append(f"| 景点门票 | {cb.get('tickets', 0):.0f} | 已核实工具与攻略库票价 |")
     lines.append(f"| 市内交通 | {cb.get('intra_city_transit', 0):.0f} | 高德公共交通/接驳分段累加 |")
     lines.append(f"| 地道餐饮 | {cb.get('dining', 0):.0f} | 含正餐与特色小吃人均基准 |")
@@ -212,7 +221,7 @@ async def generate_report_node(state: TravelAgentState) -> dict[str, Any]:
                 "你是出行规划报告生成节点。请基于下方已通过代码校验的行程正文草稿，润色输出自然清晰、排版整洁的 Markdown 行程导览。\n"
                 "严格遵守数据一致性：\n"
                 "1. 不新增草稿之外的景点名称、票价、开放时间或车次，时间轴与各项金额与草稿完全一致；\n"
-                "2. 完整保留每一句对应的引用编号角标（如 [1][2]），不要遗漏或改写编号；\n"
+                "2. 完整保留每一处景点、天气、交通对应的引用编号角标（如 [1][2]），保持紧凑列表排版，切勿将景点拆成无角标的子标题而丢掉 [n] 角标；\n"
                 "3. 仅输出正文导览部分（无需生成末尾的预算明细表与引用溯源列表，系统会自动拼接）。"
             )
             callbacks = tracer.get_langchain_callbacks(thread_id, "generate_report")

@@ -118,10 +118,16 @@ class MCPToolClient:
         origin: str,
         destination: str,
         travel_date: str = "",
+        return_date: str = "",
     ) -> ToolEnvelope[TicketQueryOutput]:
         return await self._call_mcp_tool(
             "intercity_ticket_query",
-            {"origin": origin, "destination": destination, "travel_date": travel_date},
+            {
+                "origin": origin,
+                "destination": destination,
+                "travel_date": travel_date,
+                "return_date": return_date,
+            },
             TicketQueryOutput,
         )
 

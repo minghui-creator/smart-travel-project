@@ -48,97 +48,194 @@ def _match_catalog_enrichment(city: str, poi_name: str) -> dict[str, Any] | None
     return None
 
 
+_NOISE_POI_PATTERN = re.compile(
+    r"(?:校区|教学楼|办公楼|实验楼|委员会|办事处|政府|法院|检察院|公安局|派出所|停车场|充电站|公厕|卫生间|厕所|售票处|游客中心|管理处|服务中心|门卫|东门|西门|南门|北门|正门|入口|出口)"
+)
+
+
+def poi_dedup_stem(city_norm: str, name: str) -> str:
+    """Extract canonical landmark stem so near-duplicates like '凤凰岛旅游度假区' & '印象凤凰岛' deduplicate."""
+    s = re.sub(r"（.*?）|\(.*?\)", "", name).strip()
+    if "-" in s:
+        s = s.split("-", 1)[0].strip()
+    if city_norm and s.startswith(city_norm) and len(s) > len(city_norm) + 1:
+        s = s[len(city_norm) :].strip()
+    s = re.sub(r"^(?:印象|中国|山东|江苏|浙江|四川|陕西|湖南|福建|国家级|省级|市级)", "", s)
+    s = re.sub(r"(?:国家级风景名胜区|省级旅游度假区|国家地质公园|旅游度假区|风景名胜区|历史文化街区|风景区|度假区|旅游区|景区|公园)$", "", s)
+    return s.strip() or name.strip()
+
+
+def _parse_v5_opening_and_closures(biz: dict[str, Any], name: str, enrich: dict[str, Any]) -> tuple[str, list[int]]:
+    raw_week = str(biz.get("opentime_week") or "")
+    raw_today = str(biz.get("opentime_today") or "")
+    combined = f"{raw_week} {raw_today}".strip()
+
+    closed_days: list[int] = []
+    if any(k in combined for k in ("周一 全天关闭", "周一关闭", "周一闭馆", "周一不开放", "每周一闭")):
+        closed_days.append(0)
+    if any(k in combined for k in ("周二 全天关闭", "周二关闭", "周二闭馆")):
+        closed_days.append(1)
+    if not closed_days:
+        closed_days = list(enrich.get("closed_weekdays", []))
+    if ("博物" in name or "纪念馆" in name) and not closed_days and "东馆" not in name and "啤酒" not in name:
+        closed_days = [0]
+
+    if "24小时" in combined or "全天开放" in combined or "00:00-24:00" in combined:
+        open_str = "00:00-23:59"
+    else:
+        m_win = re.search(r"(\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2})", raw_today) or re.search(
+            r"(\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2})", raw_week
+        )
+        if m_win:
+            open_str = m_win.group(1).replace(" ", "")
+            if open_str == "00:00-24:00":
+                open_str = "00:00-23:59"
+        else:
+            open_str = str(enrich.get("opening_hours") or "08:30-17:30")
+    return open_str, closed_days
+
+
 async def _amap_poi_live(req: POISearchRequest) -> POISearchOutput:
     await amap_rate_limiter.acquire()
     city_norm = normalize_city_name(req.city)
     city_cat = get_city_catalog(city_norm) or {}
-    hotel_avg = float(city_cat.get("hotel_avg_cny", 250.0))
-    meal_avg = float(city_cat.get("daily_meal_cny", 110.0))
+    hotel_avg = float(city_cat.get("hotel_avg_cny", 220.0))
+    meal_avg = float(city_cat.get("daily_meal_cny", 100.0))
 
-    params = {
-        "key": settings.amap_api_key,
-        "keywords": req.keywords or "旅游景点",
-        "city": city_norm,
-        "citylimit": "true",
-        "types": "110000|140100|140200",
-        "offset": min(req.limit + 4, 15),
-        "page": 1,
-        "extensions": "all",
-    }
+    raw_kw = (req.keywords or "").strip()
+    search_kw = "风景名胜 旅游景点" if raw_kw in ("", "景点", "旅游景点", "热门景点") else raw_kw
+
     async with httpx.AsyncClient(timeout=settings.mcp_tool_timeout_seconds, trust_env=False) as client:
-        resp = await client.get("https://restapi.amap.com/v3/place/text", params=params)
+        resp = await client.get(
+            "https://restapi.amap.com/v5/place/text",
+            params={
+                "key": settings.amap_api_key,
+                "keywords": search_kw,
+                "region": city_norm,
+                "city_limit": "true",
+                "types": "110000|110100|110200|140100",
+                "page_size": min(req.limit + 8, 20),
+                "page_num": 1,
+                "show_fields": "business",
+            },
+        )
         resp.raise_for_status()
         payload = resp.json()
+
+        # If region-strict search yielded nothing (e.g. scenic town name like 乌镇/莫干山), retry without city_limit
+        if str(payload.get("status")) == "1" and not payload.get("pois"):
+            await amap_rate_limiter.acquire()
+            resp = await client.get(
+                "https://restapi.amap.com/v5/place/text",
+                params={
+                    "key": settings.amap_api_key,
+                    "keywords": f"{city_norm} {search_kw}",
+                    "types": "110000|110100|110200|140100",
+                    "page_size": min(req.limit + 6, 20),
+                    "page_num": 1,
+                    "show_fields": "business",
+                },
+            )
+            resp.raise_for_status()
+            payload = resp.json()
 
     if str(payload.get("status")) != "1":
         raise RuntimeError(f"Amap POI API error: {payload.get('info', 'unknown')}")
 
     items: list[POIResultItem] = []
+    seen_names: set[str] = set()
+    seen_stems: set[str] = set()
     for raw in payload.get("pois", []):
         name = str(raw.get("name", "")).strip()
-        if not name:
+        if not name or name in seen_names or _NOISE_POI_PATTERN.search(name):
             continue
-        enrich = _match_catalog_enrichment(city_norm, name) or {}
-        biz = raw.get("business_ext") if isinstance(raw.get("business_ext"), dict) else {}
+        # Skip sub-rocks / sub-gates inside a parent scenic spot (e.g. "青岛崂山国家级风景名胜区-海狮石")
+        if "-" in name and name.split("-", 1)[1].strip() not in raw_kw:
+            parent_name = re.sub(r"(?:国家级|省级)", "", name.split("-", 1)[0]).strip()
+            if len(parent_name) >= 3:
+                name = parent_name
+        stem = poi_dedup_stem(city_norm, name)
+        if name in seen_names or (stem and stem in seen_stems):
+            continue
 
-        raw_cost = biz.get("cost")
-        ticket_cost = float(enrich.get("ticket_cost_cny", 0.0))
-        if raw_cost and isinstance(raw_cost, (str, int, float)):
-            try:
-                parsed_cost = float(str(raw_cost).split(";")[0])
-                if parsed_cost >= 0 and "ticket_cost_cny" not in enrich:
-                    ticket_cost = parsed_cost
-            except ValueError:
-                pass
-
+        biz = raw.get("business") if isinstance(raw.get("business"), dict) else {}
         raw_rating = biz.get("rating")
-        rating = 4.7
+        rating = 4.6
         if raw_rating and isinstance(raw_rating, (str, int, float)):
             try:
                 rating = float(raw_rating)
             except ValueError:
-                rating = 4.7
+                rating = 4.6
+        if rating < 3.8 and len(payload.get("pois", [])) > 5:
+            continue
 
-        closed_days: list[int] = list(enrich.get("closed_weekdays", []))
-        if ("博物" in name or "纪念馆" in name) and not closed_days and "东馆" not in name and "啤酒" not in name:
-            closed_days = [0]
+        seen_names.add(name)
+        if stem:
+            seen_stems.add(stem)
+        enrich = _match_catalog_enrichment(city_norm, name) or {}
 
+        # Priority 1: Live Amap cost; Priority 2: Known 5A ticket reference if Amap omitted cost
+        ticket_cost = 0.0
+        raw_cost = biz.get("cost")
+        if raw_cost and isinstance(raw_cost, (str, int, float)):
+            try:
+                parsed_cost = float(str(raw_cost).split(";")[0])
+                if parsed_cost >= 0:
+                    ticket_cost = parsed_cost
+            except ValueError:
+                ticket_cost = float(enrich.get("ticket_cost_cny", 0.0))
+        elif "ticket_cost_cny" in enrich:
+            ticket_cost = float(enrich["ticket_cost_cny"])
+
+        open_time, closed_days = _parse_v5_opening_and_closures(biz, name, enrich)
         indoor = bool(enrich.get("indoor", "博物" in name or "美术馆" in name or "纪念馆" in name))
         if req.exclude_Monday_closed and 0 in closed_days:
             continue
         if req.indoor_only and not indoor:
             continue
 
-        open_time = str(biz.get("open_time") or biz.get("opentime2") or enrich.get("opening_hours") or "08:30-17:30")
+        tag_label = str(biz.get("keytag") or biz.get("rectag") or str(raw.get("type", "风景名胜")).split(";")[-1]).strip()
+        alias_str = f"（又名{biz['alias']}）" if biz.get("alias") else ""
+        area_str = str(biz.get("business_area") or raw.get("adname") or raw.get("cityname") or city_norm)
+        addr_str = str(raw.get("address") or area_str)
+
+        live_highlight_parts = [p for p in (tag_label + alias_str, f"高德评分 {rating}", f"位于{area_str}（{addr_str}）") if p]
+        highlights_text = str(enrich.get("highlights") or " · ".join(live_highlight_parts))
+
+        raw_week_tip = str(biz.get("opentime_week") or "")
+        if "周一" in raw_week_tip and ("关闭" in raw_week_tip or "闭馆" in raw_week_tip):
+            res_tip = "每周一闭馆维护，出行前请留意开放时段"
+        elif enrich.get("reservation_tip"):
+            res_tip = str(enrich["reservation_tip"])
+        elif 0 in closed_days:
+            res_tip = "周一闭馆，建议提前查询公众号预约要求"
+        else:
+            res_tip = "建议按景区当日公示开放时间合理安排游览"
+
         items.append(
             POIResultItem(
-                poi_id=str(raw.get("id") or enrich.get("id") or f"AMAP-{len(items)+1}"),
+                poi_id=str(raw.get("id") or f"AMAP-{len(items)+1}"),
                 name=name,
                 city=city_norm,
-                category=str(raw.get("type", "风景名胜")).split(";")[0],
-                address=str(raw.get("address") or enrich.get("address") or city_norm),
-                location=str(raw.get("location") or enrich.get("location") or ""),
+                category=tag_label or "风景名胜",
+                address=addr_str,
+                location=str(raw.get("location") or ""),
                 ticket_cost_cny=ticket_cost,
-                suggested_visit_minutes=int(enrich.get("visit_minutes", 120)),
+                suggested_visit_minutes=int(enrich.get("visit_minutes", 120 if "公园" not in name else 90)),
                 opening_hours=open_time,
                 closed_weekdays=closed_days,
                 indoor=indoor,
-                area=str(raw.get("adname") or enrich.get("area") or city_norm),
+                area=area_str,
                 rating=rating,
-                highlights=str(enrich.get("highlights") or f"{city_norm}知名景点（高德评分 {rating}）"),
-                reservation_tip=str(enrich.get("reservation_tip") or ("周一闭馆需提前预约" if 0 in closed_days else "出行前可留意景区官方预约公告")),
+                highlights=highlights_text,
+                reservation_tip=res_tip,
             )
         )
         if len(items) >= req.limit:
             break
 
-    if len(items) < min(3, req.limit) and city_cat:
-        existing_names = {x.name for x in items}
-        for fb in _build_fallback_items(req, city_norm, city_cat):
-            if fb.name not in existing_names:
-                items.append(fb)
-            if len(items) >= req.limit:
-                break
+    if not items and city_cat:
+        items = _build_fallback_items(req, city_norm, city_cat)
 
     return POISearchOutput(
         city=city_norm,
@@ -238,7 +335,7 @@ async def search_pois_tool(req: POISearchRequest) -> ToolEnvelope[POISearchOutpu
     live_fn = (lambda: _amap_poi_live(req)) if settings.has_amap_key else None
     return await execute_resilient_tool(
         tool_name="amap_poi_search",
-        cache_namespace="mcp_poi",
+        cache_namespace="mcp_poi_v3",
         cache_params=req.model_dump(),
         ttl_seconds=settings.cache_ttl_poi_seconds,
         output_model=POISearchOutput,

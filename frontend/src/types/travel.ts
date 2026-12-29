@@ -100,6 +100,14 @@ export interface InterruptPayload {
   outline?: TripOutline;
 }
 
+export interface ChatTurnMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  kind: 'initial_query' | 'followup' | 'itinerary_report' | 'itinerary_update' | 'qa';
+  content: string;
+  timestamp: string;
+}
+
 export interface TripSessionSummary {
   thread_id: string;
   title: string;
