@@ -18,7 +18,7 @@ build/
 
 # Local runtime state & temporary eval dumps
 backend/.runtime/
-backend/evals/results/*.json
+backend/evals/results/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal

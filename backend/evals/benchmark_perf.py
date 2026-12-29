@@ -9,7 +9,9 @@ import time
 from datetime import datetime, timezone
 from typing import Any
 
-from httpx import ASGITransport, AsyncClient
+import socket
+import uvicorn
+from httpx import AsyncClient
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from app.agent.checkpointer import checkpointer_manager
@@ -107,99 +109,151 @@ async def measure_serial_vs_parallel_io(cases: list[dict[str, Any]]) -> dict[str
     }
 
 
-async def measure_sse_ttft_and_token_comparison(cases: list[dict[str, Any]]) -> dict[str, Any]:
+def _find_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+async def measure_sse_ttft_and_token_comparison(
+    cases: list[dict[str, Any]],
+    concurrency: int = 2,
+) -> dict[str, Any]:
+    """Measure real TCP chunked SSE first-frame & report TTFT via a live Uvicorn server,
+    and compare 5-node Agent tokens against 6-tool unpruned Multi-Turn ReAct tokens.
+    """
+    port = _find_free_port()
+    uv_cfg = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(uv_cfg)
+    server_task = asyncio.create_task(server.serve())
+    while not server.started:
+        await asyncio.sleep(0.05)
+
     sse_first_event_ms_list: list[float] = []
     report_ttft_ms_list: list[float] = []
     agent_tokens_list: list[int] = []
     multiturn_unpruned_tokens_list: list[int] = []
 
-    transport = ASGITransport(app=app)
     client_llm = llm_gateway._build_client(fast=False, streaming=True, max_tokens=1600)
+    sem = asyncio.Semaphore(max(1, concurrency))
+    out_lock = asyncio.Lock()
 
-    async with AsyncClient(transport=transport, base_url="http://benchmark") as http_client:
-        for idx, case in enumerate(cases, start=1):
-            tid = f"perf_{case['id']}_{int(time.time())}"
-            t_req = time.perf_counter()
-            first_sse_ms: float | None = None
-            report_node_start_t: float | None = None
-            report_first_delta_ms: float | None = None
+    try:
+        async with AsyncClient(
+            base_url=f"http://127.0.0.1:{port}",
+            timeout=240.0,
+            trust_env=False,
+        ) as http_client:
+            async def _bench_one(idx: int, case: dict[str, Any]) -> None:
+                async with sem:
+                    tid = f"perf_{case['id']}_{int(time.time() * 1000)}"
+                    t_req = time.perf_counter()
+                    first_sse_ms: float | None = None
+                    report_node_start_t: float | None = None
+                    report_first_delta_ms: float | None = None
 
-            async with http_client.stream(
-                "POST",
-                "/api/v1/trips/stream",
-                json={"query": case["query"], "thread_id": tid, "auto_approve": True},
-            ) as resp:
-                current_event = ""
-                async for line in resp.aiter_lines():
-                    now = time.perf_counter()
-                    if first_sse_ms is None and line.strip():
-                        first_sse_ms = round((now - t_req) * 1000, 2)
-                    if line.startswith("event:"):
-                        current_event = line[6:].strip()
-                    elif line.startswith("data:"):
-                        if current_event == "node.start":
-                            try:
-                                payload = json.loads(line[5:].strip())
-                                if payload.get("node") == "generate_report":
-                                    report_node_start_t = now
-                            except Exception:
-                                pass
-                        elif current_event == "report.delta" and report_first_delta_ms is None:
-                            base_t = report_node_start_t or t_req
-                            report_first_delta_ms = round((now - base_t) * 1000, 2)
+                    async with http_client.stream(
+                        "POST",
+                        "/api/v1/trips/stream",
+                        json={"query": case["query"], "thread_id": tid, "auto_approve": True},
+                    ) as resp:
+                        current_event = ""
+                        async for line in resp.aiter_lines():
+                            now = time.perf_counter()
+                            if first_sse_ms is None and line.strip():
+                                first_sse_ms = round((now - t_req) * 1000, 2)
+                            if line.startswith("event:"):
+                                current_event = line[6:].strip()
+                            elif line.startswith("data:"):
+                                if current_event == "node.start":
+                                    try:
+                                        payload = json.loads(line[5:].strip())
+                                        if payload.get("node") == "generate_report":
+                                            report_node_start_t = now
+                                    except Exception:
+                                        pass
+                                elif current_event == "report.delta" and report_first_delta_ms is None:
+                                    base_t = report_node_start_t or t_req
+                                    report_first_delta_ms = round((now - base_t) * 1000, 2)
 
-            if first_sse_ms is not None:
-                sse_first_event_ms_list.append(first_sse_ms)
-            if report_first_delta_ms is not None:
-                report_ttft_ms_list.append(report_first_delta_ms)
+                    detail_resp = await http_client.get(f"/api/v1/trips/{tid}")
+                    st = detail_resp.json().get("state") or {}
+                    traces = st.get("node_traces") or []
+                    agent_tok = sum(
+                        int(s.get("prompt_tokens", 0)) + int(s.get("completion_tokens", 0))
+                        for s in traces
+                    )
 
-            detail_resp = await http_client.get(f"/api/v1/trips/{tid}")
-            st = detail_resp.json().get("state") or {}
-            traces = st.get("node_traces") or []
-            agent_tok = sum(int(s.get("prompt_tokens", 0)) + int(s.get("completion_tokens", 0)) for s in traces)
-            agent_tokens_list.append(agent_tok)
+                    city = case["expected_city"]
+                    poi_d1_env = await mcp_client.search_pois(city=city, keywords="热门景点", limit=8)
+                    poi_d2_env = await mcp_client.search_pois(city=city, keywords="历史人文 博物馆 园林", limit=8)
+                    raw_weather = (await mcp_client.get_weather(city=city, days=int(case["expected_days"]))).model_dump_json()
+                    raw_ticket = (await mcp_client.query_tickets(origin="上海", destination=city)).model_dump_json()
+                    p_items = poi_d1_env.data.items
+                    if len(p_items) >= 2:
+                        raw_route = (
+                            await mcp_client.plan_route(
+                                city=city,
+                                origin_name=p_items[0].name,
+                                destination_name=p_items[1].name,
+                                origin_location=p_items[0].location,
+                                destination_location=p_items[1].location,
+                            )
+                        ).model_dump_json()
+                    else:
+                        raw_route = "{}"
+                    raw_rag = (await rag_pipeline.search(query=case["query"], city=city, top_n_rerank=5)).model_dump_json()
 
-            city = case["expected_city"]
-            raw_poi = (await mcp_client.search_pois(city=city, keywords="景点", limit=8)).model_dump_json()
-            raw_weather = (await mcp_client.get_weather(city=city, days=2)).model_dump_json()
-            raw_rag = (await rag_pipeline.search(query=case["query"], city=city, top_n_rerank=5)).model_dump_json()
+                    history = [
+                        SystemMessage(content="你是旅行规划 ReAct Agent，请逐步阅读每轮工具返回的原始 JSON 数据，推理下一步并最终输出带引用的完整行程报告。"),
+                        HumanMessage(content=f"用户需求：{case['query']}"),
+                    ]
+                    unpruned_total = 0
+                    for step_label, raw_blob in (
+                        ("Day1_POI检索原始JSON", poi_d1_env.model_dump_json()),
+                        ("Day2_POI检索原始JSON", poi_d2_env.model_dump_json()),
+                        ("天气预报原始JSON", raw_weather),
+                        ("城际票务原始JSON", raw_ticket),
+                        ("公共交通路径原始JSON", raw_route),
+                        ("攻略知识库检索原始JSON", raw_rag),
+                    ):
+                        history.append(HumanMessage(content=f"[Tool Observation - {step_label}]:\n{raw_blob}"))
+                        step_txt, usage = await collect_stream_with_wall_timeout(
+                            client_llm,
+                            history + [HumanMessage(content="请简要归纳当前已获取的信息（100字以内）。")],
+                            wall_timeout_s=120.0,
+                        )
+                        p_t = int(usage.get("input_tokens") or sum(estimate_tokens(str(m.content)) for m in history))
+                        c_t = int(usage.get("output_tokens") or estimate_tokens(step_txt))
+                        unpruned_total += p_t + c_t
+                        history.append(AIMessage(content=step_txt))
 
-            history = [
-                SystemMessage(content="你是旅行规划 ReAct Agent，请逐步阅读工具原始 JSON 数据并输出行程报告。"),
-                HumanMessage(content=f"用户需求：{case['query']}"),
-            ]
-            unpruned_total = 0
-            for step_label, raw_blob in (
-                ("POI原始JSON", raw_poi),
-                ("天气原始JSON", raw_weather),
-                ("攻略检索原始JSON", raw_rag),
-            ):
-                history.append(HumanMessage(content=f"[Tool Observation - {step_label}]:\n{raw_blob}"))
-                step_txt, usage = await collect_stream_with_wall_timeout(
-                    client_llm,
-                    history + [HumanMessage(content="请简要归纳当前已获取的信息（100字以内）。")],
-                    wall_timeout_s=120.0,
-                )
-                p_t = int(usage.get("input_tokens") or sum(estimate_tokens(str(m.content)) for m in history))
-                c_t = int(usage.get("output_tokens") or estimate_tokens(step_txt))
-                unpruned_total += p_t + c_t
-                history.append(AIMessage(content=step_txt))
+                    f_txt, f_usage = await collect_stream_with_wall_timeout(
+                        client_llm,
+                        history + [HumanMessage(content="请基于以上全部上下文生成完整的 Markdown 行程报告。")],
+                        wall_timeout_s=120.0,
+                    )
+                    unpruned_total += int(f_usage.get("input_tokens") or sum(estimate_tokens(str(m.content)) for m in history))
+                    unpruned_total += int(f_usage.get("output_tokens") or estimate_tokens(f_txt))
 
-            f_txt, f_usage = await collect_stream_with_wall_timeout(
-                client_llm,
-                history + [HumanMessage(content="请基于以上全部上下文生成完整的 Markdown 行程报告。")],
-                wall_timeout_s=120.0,
-            )
-            unpruned_total += int(f_usage.get("input_tokens") or sum(estimate_tokens(str(m.content)) for m in history))
-            unpruned_total += int(f_usage.get("output_tokens") or estimate_tokens(f_txt))
-            multiturn_unpruned_tokens_list.append(unpruned_total)
+                    async with out_lock:
+                        if first_sse_ms is not None:
+                            sse_first_event_ms_list.append(first_sse_ms)
+                        if report_first_delta_ms is not None:
+                            report_ttft_ms_list.append(report_first_delta_ms)
+                        agent_tokens_list.append(agent_tok)
+                        multiturn_unpruned_tokens_list.append(unpruned_total)
+                        print(
+                            f"  [Perf {idx:02d}/{len(cases):02d}] {case['id']} | "
+                            f"SSE 1stFrame={first_sse_ms}ms | Report SSE TTFT={report_first_delta_ms}ms | "
+                            f"Agent Tokens={agent_tok} vs MultiTurn ReAct Tokens={unpruned_total}",
+                            flush=True,
+                        )
 
-            print(
-                f"  [Perf {idx:02d}/{len(cases):02d}] {case['id']} | "
-                f"Report SSE TTFT={report_first_delta_ms}ms | "
-                f"Agent Tokens={agent_tok} vs MultiTurn ReAct Tokens={unpruned_total}",
-                flush=True,
-            )
+            await asyncio.gather(*[_bench_one(idx, c) for idx, c in enumerate(cases, start=1)])
+    finally:
+        server.should_exit = True
+        await server_task
 
     avg_agent_tok = round(statistics.mean(agent_tokens_list), 1)
     avg_react_tok = round(statistics.mean(multiturn_unpruned_tokens_list), 1)
@@ -215,7 +269,7 @@ async def measure_sse_ttft_and_token_comparison(cases: list[dict[str, Any]]) -> 
     }
 
 
-async def run_perf_benchmark(limit: int = 10) -> dict[str, Any]:
+async def run_perf_benchmark(limit: int = 10, concurrency: int = 3) -> dict[str, Any]:
     if not settings.has_llm_key:
         print(
             "\n[ERROR] 性能与 Token 压测需先在 `.env` 配置 LLM_API_KEY：\n"
@@ -227,11 +281,17 @@ async def run_perf_benchmark(limit: int = 10) -> dict[str, Any]:
     await cache_manager.initialize()
     await checkpointer_manager.initialize()
     await rag_pipeline.ensure_seeded()
+    active_vector_store = vector_store.backend_name
+    active_cache_backend = cache_manager.backend_name
     cases = load_golden_set(limit=limit)
 
-    print(f"=== Running Latency, SSE TTFT & Token Benchmark (N={len(cases)}) ===")
+    print(
+        f"=== Running Latency, SSE TTFT & Token Benchmark (N={len(cases)}, "
+        f"vector={active_vector_store}, cache={active_cache_backend}) ===",
+        flush=True,
+    )
     io_stats = await measure_serial_vs_parallel_io(cases)
-    llm_stats = await measure_sse_ttft_and_token_comparison(cases)
+    llm_stats = await measure_sse_ttft_and_token_comparison(cases, concurrency=concurrency)
 
     summary = {
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
@@ -239,8 +299,8 @@ async def run_perf_benchmark(limit: int = 10) -> dict[str, Any]:
         "llm_model": settings.llm_model,
         "llm_fast_model": settings.llm_fast_model,
         "amap_live_api": settings.has_amap_key,
-        "vector_store": vector_store.backend_name,
-        "cache_backend": cache_manager.backend_name,
+        "vector_store": active_vector_store,
+        "cache_backend": active_cache_backend,
         "retrieval_io_latency": io_stats,
         "sse_and_token_efficiency": llm_stats,
     }
@@ -286,9 +346,10 @@ async def run_perf_benchmark(limit: int = 10) -> dict[str, Any]:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run SSE TTFT, parallel IO, and token efficiency benchmark")
     parser.add_argument("--limit", type=int, default=10)
+    parser.add_argument("--concurrency", type=int, default=3)
     args = parser.parse_args()
     try:
-        asyncio.run(run_perf_benchmark(limit=args.limit))
+        asyncio.run(run_perf_benchmark(limit=args.limit, concurrency=args.concurrency))
     except Exception as exc:
         msg = str(exc)
         if "402" in msg or "balance is insufficient" in msg.lower():

@@ -8,11 +8,12 @@ import time
 from dataclasses import dataclass
 from typing import Any, AsyncIterator, Type, TypeVar
 
+import httpx
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel
 
-from app.core.config import settings
+from app.core.config import settings, should_trust_proxy_env
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
@@ -115,6 +116,29 @@ async def collect_stream_with_wall_timeout(
 class LLMGateway:
     """OpenAI-compatible async LLM gateway supporting structured JSON & SSE token streaming."""
 
+    def __init__(self) -> None:
+        self._direct_http_client: httpx.AsyncClient | None = None
+        self._direct_http_loop: asyncio.AbstractEventLoop | None = None
+
+    def _get_http_async_client(self) -> httpx.AsyncClient | None:
+        if should_trust_proxy_env(settings.llm_base_url):
+            return None
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if (
+            self._direct_http_client is None
+            or self._direct_http_client.is_closed
+            or self._direct_http_loop is not loop
+        ):
+            self._direct_http_client = httpx.AsyncClient(
+                timeout=settings.llm_timeout_seconds,
+                trust_env=False,
+            )
+            self._direct_http_loop = loop
+        return self._direct_http_client
+
     def _build_client(
         self,
         fast: bool = False,
@@ -135,6 +159,7 @@ class LLMGateway:
             stream_usage=True,
             max_retries=1,
             extra_body=extra_body,
+            http_async_client=self._get_http_async_client(),
         )
 
     @property

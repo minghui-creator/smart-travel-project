@@ -68,15 +68,40 @@ def build_deterministic_cited_markdown(
         lines.append("")
 
         for stop in day.stops:
-            cites = _cite_badges(stop.evidence_ids, evidences)
+            route_eids = [
+                eid
+                for eid in stop.evidence_ids
+                if eid in evidences and evidences[eid].source_type == "amap_route"
+            ]
+            poi_key = stop.poi_name.split("（")[0][:2]
+            poi_eids = [
+                eid
+                for eid in stop.evidence_ids
+                if eid in evidences
+                and (
+                    evidences[eid].source_type == "amap_poi"
+                    or (
+                        evidences[eid].source_type == "rag_kb"
+                        and poi_key
+                        and (poi_key in evidences[eid].snippet or poi_key in evidences[eid].title)
+                    )
+                )
+            ]
+            if not poi_eids:
+                poi_eids = [eid for eid in stop.evidence_ids if eid not in route_eids]
+
+            route_cites = _cite_badges(route_eids, evidences)
+            poi_cites = _cite_badges(poi_eids, evidences)
+
             if stop.stop_index > 1:
+                route_cite_suffix = f" {route_cites}" if route_cites else ""
                 lines.append(
                     f"  - *交通接驳*：{stop.transit_from_prev_mode}，约 `{stop.transit_from_prev_minutes} 分钟`"
-                    f"{f'（{stop.transit_cost_cny:.0f} 元）' if stop.transit_cost_cny > 0 else '（免费步行）'}"
+                    f"{f'（{stop.transit_cost_cny:.0f} 元）' if stop.transit_cost_cny > 0 else '（免费步行）'}{route_cite_suffix}"
                 )
             price_str = "免费" if stop.ticket_cost_cny <= 0 else f"门票 {stop.ticket_cost_cny:.0f} 元"
             lines.append(
-                f"- **`{stop.start_time} - {stop.end_time}` ｜ {stop.poi_name}**（{price_str}，建议游玩 {stop.visit_minutes} 分钟，开放时间 `{stop.opening_hours}`）{cites}"
+                f"- **`{stop.start_time} - {stop.end_time}` ｜ {stop.poi_name}**（{price_str}，建议游玩 {stop.visit_minutes} 分钟，开放时间 `{stop.opening_hours}`）{poi_cites}"
             )
             tip_part = f"。*{stop.reservation_tip}*" if stop.reservation_tip else ""
             lines.append(f"  - **亮点与贴士**：{stop.highlights}{tip_part}")

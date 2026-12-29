@@ -12,7 +12,7 @@ from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field
 
 from app.core.config import DATA_DIR, settings
-from app.core.llm import collect_stream_with_wall_timeout, extract_json_object
+from app.core.llm import collect_stream_with_wall_timeout, extract_json_object, llm_gateway
 from app.mcp_server.catalog import load_fallback_catalog, normalize_city_name
 from app.mcp_server.resilience import amap_rate_limiter
 from app.schemas.domain import EvidenceItem, StructuredItinerary
@@ -288,6 +288,7 @@ async def evaluate_independently_with_llm_and_amap(
         streaming=True,
         max_retries=1,
         extra_body=extra_body,
+        http_async_client=llm_gateway._get_http_async_client(),
     )
     schema_json = json.dumps(IndependentJudgeOutput.model_json_schema(), ensure_ascii=False, separators=(",", ":"))
     sys_prompt = (

@@ -18,18 +18,33 @@ def _strip_poi_affixes(city_norm: str, name: str) -> str:
     return cleaned
 
 
+_GENERIC_SUBTOKENS = {"景区", "公园", "联票", "外景", "往返船票", "观光小火车", "博物馆", "博物院", "古街", "历史街区"}
+
+
+def _extract_core_aliases(city_norm: str, full_name: str) -> list[str]:
+    stripped = _strip_poi_affixes(city_norm, full_name)
+    parts = [stripped] + re.split(r"[与—\-/（()）含及、\s]+", full_name)
+    aliases: list[str] = []
+    for raw_p in parts:
+        p = _strip_poi_affixes(city_norm, raw_p)
+        p = re.sub(r"^(含|与|及)", "", p).strip()
+        if len(p) >= 2 and p not in _GENERIC_SUBTOKENS and p not in aliases:
+            aliases.append(p)
+    return aliases
+
+
 def _match_catalog_enrichment(city: str, poi_name: str) -> dict[str, Any] | None:
     city_norm = normalize_city_name(city)
     city_cat = get_city_catalog(city_norm)
     if not city_cat:
         return None
-    short_name = _strip_poi_affixes(city_norm, poi_name)
+    query_aliases = _extract_core_aliases(city_norm, poi_name)
     for item in city_cat.get("pois", []):
-        cat_short = _strip_poi_affixes(city_norm, item["name"])
-        if (short_name and len(short_name) >= 2 and short_name in item["name"]) or (
-            cat_short and len(cat_short) >= 2 and cat_short in poi_name
-        ):
-            return item
+        cat_aliases = _extract_core_aliases(city_norm, item["name"])
+        for qa in query_aliases:
+            for ca in cat_aliases:
+                if qa == ca or (len(qa) >= 3 and qa in ca) or (len(ca) >= 3 and ca in qa):
+                    return item
     return None
 
 

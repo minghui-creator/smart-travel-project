@@ -40,6 +40,7 @@ async def _synthesize_itinerary_with_llm(
     outline: TripOutline,
     evidences: dict[str, EvidenceItem],
     priority_poi_eids: set[str],
+    reference_draft: StructuredItinerary,
     intercity_legs: list[IntercityLeg],
     hotel_benchmark: float,
     meal_benchmark: float,
@@ -52,16 +53,16 @@ async def _synthesize_itinerary_with_llm(
     backup_poi_included = 0
     for ev in evidences.values():
         if ev.source_type == "amap_poi" and ev.evidence_id not in priority_poi_eids:
-            if backup_poi_included >= 4:
+            if backup_poi_included >= 2:
                 continue
             backup_poi_included += 1
         evidence_digest.append(
             {
                 "evidence_id": ev.evidence_id,
-                "source_type": ev.source_type,
+                "type": ev.source_type,
                 "title": ev.title,
-                "snippet": ev.snippet[:200],
-                "structured": {
+                "snippet": ev.snippet[:120],
+                "data": {
                     k: ev.structured_data[k]
                     for k in (
                         "ticket_cost_cny",
@@ -71,14 +72,40 @@ async def _synthesize_itinerary_with_llm(
                         "duration_minutes",
                         "cost_cny",
                         "mode",
-                        "address",
-                        "indoor",
-                        "reservation_tip",
                     )
                     if k in ev.structured_data
                 },
             }
         )
+
+    schedule_anchor = [
+        {
+            "day_index": d.day_index,
+            "date_str": d.date_str,
+            "weekday_cn": d.weekday_cn,
+            "hotel_cost_cny": d.hotel_cost_cny,
+            "dining_cost_cny": d.dining_cost_cny,
+            "weather_summary": d.weather_summary,
+            "weather_evidence_id": d.weather_evidence_id,
+            "stops": [
+                {
+                    "poi_name": s.poi_name,
+                    "start_time": s.start_time,
+                    "end_time": s.end_time,
+                    "visit_minutes": s.visit_minutes,
+                    "ticket_cost_cny": s.ticket_cost_cny,
+                    "opening_hours": s.opening_hours,
+                    "closed_weekdays": s.closed_weekdays,
+                    "transit_from_prev_mode": s.transit_from_prev_mode,
+                    "transit_from_prev_minutes": s.transit_from_prev_minutes,
+                    "transit_cost_cny": s.transit_cost_cny,
+                    "evidence_ids": s.evidence_ids,
+                }
+                for s in d.stops
+            ],
+        }
+        for d in reference_draft.daily_plans
+    ]
 
     budget_limit = constraints.budget_cny or outline.budget_target_cny
     intercity_cost = round(sum(l.price_cny for l in intercity_legs), 2)
@@ -104,9 +131,10 @@ async def _synthesize_itinerary_with_llm(
 
     user_prompt = (
         f"用户原始需求：{raw_query}\n"
-        f"结构化约束：{constraints.model_dump_json()}\n"
-        f"已确认大纲：{outline.model_dump_json()}\n"
+        f"目的地：{outline.destination} | 出发地：{outline.origin} | 起始日：{outline.start_date} | 天数：{outline.days} | 节奏：{constraints.pace} | 预算上限：{budget_limit}元\n"
         f"城际交通段（原样放入 intercity_legs）：{json.dumps([l.model_dump() for l in intercity_legs], ensure_ascii=False, separators=(',', ':'))}\n"
+        f"时间轴与预算参考排期（在此基础上完善 theme、highlights、dining_plan、hotel_area、tips，保持时间不重叠且不引入证据库外的景点）：\n"
+        f"{json.dumps(schedule_anchor, ensure_ascii=False, separators=(',', ':'))}\n"
         f"证据库 EvidenceRegistry：\n{json.dumps(evidence_digest, ensure_ascii=False, separators=(',', ':'))}"
         f"{repair_block}"
     )
@@ -548,6 +576,20 @@ async def parallel_retrieve_node(state: TravelAgentState) -> dict[str, Any]:
     span_status = "ok"
     synth_mode_label = "LLM合成"
 
+    reference_draft = _build_offline_fallback_itinerary(
+        constraints=constraints,
+        outline=outline,
+        selected_per_day=selected_per_day,
+        route_map=route_map,
+        intercity_legs=intercity_legs,
+        weather_forecasts=weather_env.data.forecasts,
+        clothing_advice=weather_env.data.clothing_advice,
+        weather_ev_id=weather_ev_id,
+        rag_evidences=rag_evidences,
+        hotel_benchmark=hotel_benchmark,
+        meal_benchmark=meal_benchmark,
+    )
+
     if llm_gateway.is_configured:
         priority_poi_eids = {eid for day_s in selected_per_day for (_, eid) in day_s}
         try:
@@ -558,6 +600,7 @@ async def parallel_retrieve_node(state: TravelAgentState) -> dict[str, Any]:
                 outline=outline,
                 evidences=evidences,
                 priority_poi_eids=priority_poi_eids,
+                reference_draft=reference_draft,
                 intercity_legs=intercity_legs,
                 hotel_benchmark=hotel_benchmark,
                 meal_benchmark=meal_benchmark,
@@ -574,35 +617,11 @@ async def parallel_retrieve_node(state: TravelAgentState) -> dict[str, Any]:
             logger.warning("LLM itinerary synthesis failed (%s); falling back to rule builder.", exc)
             span_status = "degraded"
             synth_mode_label = "LLM异常降级规则合成"
-            draft = _build_offline_fallback_itinerary(
-                constraints=constraints,
-                outline=outline,
-                selected_per_day=selected_per_day,
-                route_map=route_map,
-                intercity_legs=intercity_legs,
-                weather_forecasts=weather_env.data.forecasts,
-                clothing_advice=weather_env.data.clothing_advice,
-                weather_ev_id=weather_ev_id,
-                rag_evidences=rag_evidences,
-                hotel_benchmark=hotel_benchmark,
-                meal_benchmark=meal_benchmark,
-            )
+            draft = reference_draft
     else:
         span_status = "degraded"
         synth_mode_label = "离线规则合成"
-        draft = _build_offline_fallback_itinerary(
-            constraints=constraints,
-            outline=outline,
-            selected_per_day=selected_per_day,
-            route_map=route_map,
-            intercity_legs=intercity_legs,
-            weather_forecasts=weather_env.data.forecasts,
-            clothing_advice=weather_env.data.clothing_advice,
-            weather_ev_id=weather_ev_id,
-            rag_evidences=rag_evidences,
-            hotel_benchmark=hotel_benchmark,
-            meal_benchmark=meal_benchmark,
-        )
+        draft = reference_draft
 
     latency_ms = round((time.perf_counter() - t0) * 1000, 2)
     span = tracer.record_node_span(
