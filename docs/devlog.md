@@ -1,50 +1,51 @@
 # 开发踩坑与调优记录 (Devlog)
 
-本文档记录项目在本地联调与评测迭代过程中遇到的几个实际工程问题及处理方式。
+本文档记录项目在 Windows 本地容器联调、真实 API 接入以及 50 条 Golden Set 评测过程中遇到并解决的实际工程问题。
 
 ---
 
-## 1. 结构化输出节点 45 秒超时与 Qwen3 隐式 `<think>` 推理链问题
+## 1. 国内 API 被 Windows 系统代理劫持绕行与硅基流动长输入 `50609` 限流
 
-- **现象**：首次接入线上兼容接口跑 `plan` 与 `parallel_retrieve` 结构化 JSON 输出时，默认使用 `Qwen2.5-72B-Instruct` 连续触发 45s `ReadTimeout` 并进入 `openai._base_client` 重试；切换至 `Qwen3-32B` 后虽然不再排队超时，但单次 JSON 生成仍耗时 10s 以上且偶发输出截断。
+- **现象**：
+  1. 本机开启系统代理（用于访问 GitHub）时，调用硅基流动（`api.siliconflow.cn`）与高德接口偶发 `httpcore._async.http_proxy` `ReadTimeout`，日志频繁出现 `openai._base_client Retrying request`；
+  2. 初始选用 `Qwen/Qwen3-32B` 跑单次超过 3k input tokens 的行程合成节点时，共享推理池直接返回 `HTTP 429 (code: 50609, System is too busy now)`，且未显式设置 `max_tokens` 时 L0 账户容易按默认最大输出窗口预扣 TPM 配额。
+- **解决**：
+  - 在 `app/core/config.py` 增加 `should_trust_proxy_env()`，对 `.cn`、`amap.com` 与本地回环地址统一向 `httpx.AsyncClient` 传入 `trust_env=False` 直连，消除代理绕行抖动；
+  - 将 `generate_structured` 与独立裁判调用统一改为 `astream` 流式分块收集（开启 `stream_usage=True` 保留精确 Token 账单）并加上硬墙钟超时与 429 滑动窗口退避；
+  - 实测吞吐对比后，将主合成模型定为 `Qwen/Qwen2.5-14B-Instruct`（4k 长输入直连首包 ~300ms、无 `50609` 拦截），将意图提取、Query 改写与报告导览流式节点定为 `Qwen/Qwen2.5-7B-Instruct`，并显式收紧各档 `max_tokens`。
+
+---
+
+## 2. 异构裁判（`DeepSeek-V3`）抓出的引用角标错位与复合景区简称对齐问题
+
+- **现象**：首轮用 `deepseek-ai/DeepSeek-V3` 对 `GS-01`（杭州两日慢游）做独立引用蕴含评测时，尽管内部校验器通过，但外部裁判给出的引用忠实准确率仅为 `66.7%`，评语提示“灵隐寺门票和开放时间信息有误，部分引用不准确”。
 - **原因**：
-  1. 共享推理池中旧版 72B 模型冷启动排队明显；
-  2. `Qwen3` 系列属于混合推理模型，默认开启隐式 `<think>...</think>` 思考链，在仅需按 Schema 提取字段或对齐证据的节点上先消耗了上千个思考 Token，既拉长了首包时间又推高了 Token 账单。
+  1. **引用绑定粒度过粗**：`report.py` 初版把站点关联的 `POI-xx`（景点票价/开放时间）和 `ROUTE-xx`（前序公交耗时）角标统一拼在景点标题行末尾，导致裁判核验该行门票断言与 `ROUTE-xx` 公交证据时判定为 `UNSUPPORTED`；
+  2. **高德简称与本地票价库复合名未对齐**：高德实况接口返回“灵隐飞来峰景区”，而本地票价补充库中记录为“灵隐寺与飞来峰景区（75 元，06:30-18:00）”，简单子串匹配失败后门票回退为 `0 元`，与 RAG 攻略片段中的 75 元产生事实冲突。
 - **解决**：
-  - 将复杂合成/润色节点定为 `Qwen/Qwen3-32B`，将低复杂度提取/Query 改写/大纲初稿定为 `Qwen/Qwen3-8B`；
-  - 在 `app/core/llm.py` 中针对 `qwen3` 模型自动注入 `extra_body={"enable_thinking": False}` 关闭隐式思考链，并在 JSON 解析前增加 `<think>.*?</think>` 兜底清洗；
-  - **长 JSON 代理连接静默超时修复**：实测消融基线单次输出两千余 Token 的完整 JSON 时，非流式请求（`ainvoke`）在模型解码期间 TCP 连接长时间无字节返回，经过本地代理（`httpcore._async.http_proxy`）时易触发 `ReadTimeout`。将 `generate_structured` 与独立裁判调用统一改为 `astream` 流式分块拼接（开启 `stream_usage=True` 保留精确 Token 统计），让底层连接持续有字节流动，彻底消除了长结构化输出超时。
+  - 在 `app/agent/nodes/report.py` 按证据源类型拆分角标挂载位置：`ROUTE-xx` 仅挂载到“交通接驳”行，`POI-xx` 与实体匹配的 `DOC-xx` 挂载到“景点票价与开放时间”行，同时只对正文导览流式润色、确定性拼接末尾预算核验表与引用列表；
+  - 在 `app/mcp_server/tools/amap_poi.py` 增加 `_extract_core_aliases()` 切分复合景区子实体对齐票价与闭馆日。修复后在 50 条全量评测中，独立裁判测得的引用忠实准确率由基线的 `46.0%` 提升至 `96.0%`。
 
 ---
 
-## 2. LangGraph `interrupt()` 挂起时机导致侧边栏标题显示“待定”
+## 3. 压测中 `httpx.ASGITransport` 内存缓冲导致 SSE 首字延迟失真（`0.00s`）
 
-- **现象**：前端输入 `周末杭州两天、别太赶、预算 1000` 后，`clarify` 节点正常弹出追问卡片，但左侧会话列表标题却显示为 `待定 2日出行规划`。
-- **原因**：LangGraph 节点内部执行到 `interrupt(payload)` 时会直接抛出内部 `GraphInterrupt` 异常并持久化断点，**此时函数尚未执行到末尾的 `return {"user_constraints": ...}`**，因此 `state.values["user_constraints"]` 仍为空字典。同时，当后续通过 `Command(resume=...)` 恢复时，LangGraph 会**从该节点函数的第一行重新执行**，直到再次走到 `interrupt()` 处直接返回用户的恢复输入。
-- **解决**：
-  1. 在 `app/services/trip_service.py` 保存会话摘要时，若当前处于挂起中断态，优先从挂起任务 `interrupt.value["extracted_so_far"]` 中提取已识别出的目的地与预算；
-  2. 在 `clarify` 和 `plan` 节点对 `interrupt()` 之前的 LLM 结构化抽取结果按输入摘要写入缓存（`cache_manager`），避免用户点确认恢复重入节点时重复调用一次大模型。
+- **现象**：首次运行 `evals/benchmark_perf.py` 测量 `/api/v1/trips/stream` 的流式首字延迟时，输出的 `SSE 首帧延迟` 高达 `83s`，而 `报告节点 TTFT` 却显示为 `0.00s`。
+- **原因**：`httpx.ASGITransport` 在进程内调用 ASGI 应用时会等待整个响应流结束后再一次性构造响应体，导致 `resp.aiter_lines()` 在最后一刻瞬间读出所有事件，无法反映真实网络分块传输。
+- **解决**：在 `benchmark_perf.py` 中改为动态分配空闲本地端口拉起真实 `uvicorn.Server`，通过真实 TCP HTTP/1.1 连接逐行读取 SSE 事件流，实测得到 `SSE` 首帧到达延迟 P50 为 `3 ms`，报告节点流式首字延迟（TTFT）P50 为 `0.23 s`、P95 为 `0.33 s`。
 
 ---
 
-## 3. 溯源校验器去词缀导致的误报（“苏州博物馆本馆”被误判为编造景点）
+## 4. LangGraph `interrupt()` 挂起时机、Windows `psycopg3` 事件循环与高德并发限流
 
-- **现象**：首轮跑 50 条评测集时，杭州、南京样本全部通过，但苏州、上海等包含“XX博物馆本馆/东馆”的样本被 `grounding_validator.py` 标记为 `UNGROUNDED_POI`（未核实/疑似编造景点）。
-- **原因**：初版 `_normalize_entity()` 为了兼容简称，用正则移除了 `"博物馆|博物院|风景区|公园"` 等词缀，导致 `"苏州博物馆本馆"` 被归一化为 `"苏州本馆"`；但后续比对时却拿归一化后的 `"苏州本馆"` 去和未归一化的证据原标题 `"苏州博物馆本馆"` 做子串匹配（`"苏州本馆" in "苏州博物馆本馆"` 为 `False`）。
-- **解决**：在 `app/validators/grounding_validator.py` 中先做原名精确比对，再对**行程景点名**与**证据标题/语料文本**做双侧对称归一化比对，修复了中间词缀剥离导致的子串断裂误判。
-
----
-
-## 4. Windows 下 `psycopg3` 异步连接池与 `ProactorEventLoop` 冲突
-
-- **现象**：在 Windows 本地直接启动 `uvicorn` 连接 Docker 中的 PostgreSQL（`AsyncPostgresSaver` 与 `pgvector` 连接池）时，报错 `Psycopg cannot use the 'ProactorEventLoop' to run in async mode`。
-- **原因**：Python 3.8+ 在 Windows 上默认使用 `WindowsProactorEventLoopPolicy`，而 `psycopg`（v3）异步模式底层依赖 `select`/socket 可读事件通知，不支持 Proactor 循环。
-- **解决**：在 `app/__init__.py` 入口处增加平台判断 `if sys.platform == "win32": asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())`，确保本地 Windows 进程与 Linux 容器环境行为一致。
+- **`interrupt()` 挂起时尚未执行节点 `return`**：`clarify` 节点执行到 `interrupt()` 时直接抛出内部 `GraphInterrupt` 保存快照，`state["user_constraints"]` 尚未写入，导致前端左侧任务列表曾显示“待定 2日出行规划”。改为在 `trip_service.py` 处于挂起态时优先读取 `interrupt.value["extracted_so_far"]`，并对 `interrupt()` 前的结构化抽取结果写 Redis 缓存，避免用户点确认重入节点时重复扣减 Token。
+- **Windows 下 `psycopg3` 异步模式报错**：Python 在 Windows 默认使用 `ProactorEventLoop`，导致连接 Docker PostgreSQL（`AsyncPostgresSaver` 与 `pgvector`）报 `Psycopg cannot use the 'ProactorEventLoop'`；在 `app/__init__.py` 统一设置 `WindowsSelectorEventLoopPolicy()` 解决。
+- **高德个人 Web 服务 Key 3 QPS 限流**：`parallel_retrieve` 使用 `asyncio.gather` 并发查多日 POI、天气与公交路线时会触发 `CUQPS_HAS_EXCEEDED_THE_LIMIT`（实测压测日志中亦捕获到 `attempt 1/3 failed` 并自动恢复）；通过 `resilience.py` 中的滑动间隔限流器 + Single-Flight 单飞锁 + Redis 缓存平滑吸收并发峰值。
 
 ---
 
-## 5. 高德个人 Key 并发限流、本机 Redis 端口占用与 Nginx SSE 缓冲
+## 5. 50 条 Golden Set 剩余 12%（6/50）未通过样本归因
 
-- **高德 QPS 限制**：高德开放平台个人 Web 服务 Key 配额为 3 QPS，而 `parallel_retrieve` 节点会用 `asyncio.gather` 同时发起多天 POI 搜索、天气和相邻景点路径规划，极易触发 `CUQPS_HAS_EXCEEDED_THE_LIMIT`。在 `app/mcp_server/resilience.py` 中增加了异步滑动间隔限流器 `AsyncRateLimiter` + Redis 缓存，平滑并发请求峰值。
-- **本机 6379 端口冲突**：Windows 若已安装后台 `redis-server` 服务并绑定 `127.0.0.1:6379`，执行 `docker compose up` 时需注意宿主机端口占用情况（可直接复用本机 6379 实例或停止冲突服务后启动容器）。
-- **SSE 流式卡顿**：通过 Nginx 反代 `/api/` 时，默认响应缓冲会积攒多段 `event: report.delta` 才刷出，导致前端打字机效果变成整段卡顿弹出；需在 `nginx.conf` 中显式配置 `proxy_buffering off; proxy_cache off;`。
+在 `N = 50` 全量评测（`docs/benchmarks/golden_set_eval_report.md`）中，`full_agent` 整单硬约束通过率为 `88.0%`（44/50），对未通过的 6 条样本逐条复盘归因如下：
+1. **高德子点位粒度闭馆元数据缺失（4 条：`GS-08`、`GS-12`、`GS-18`、`GS-27`）**：高德实况接口返回了带括号或子殿名的条目（如 `故宫博物院-景仁宫`、`苏州博物馆(本馆)`、`上海豫园`），部分条目未被启发式闭馆规则打上 `closed_weekdays=[0]`，导致内部校验器放行但被外部独立日历真值审计器拦截；后续可将外部闭馆规则表下沉至工具清洗层并在校验器中直接反查原始证据。
+2. **7B 轻量模型在口语化输入上偶发漏提目的地（2 条：`GS-21`、`GS-36`）**：`clarify` 节点的 7B 模型在个别方言/口语表述（如“巴适慢生活”）上返回了空 `destination` 字段并覆盖了规则提取结果；后续合并抽取结果时应保留规则识别出的非空城市字段兜底。

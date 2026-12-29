@@ -77,7 +77,7 @@ cp .env.example .env
 ```
 
 编辑 `.env` 填入：
-- `LLM_API_KEY`：默认兼容硅基流动（`https://api.siliconflow.cn/v1`），单个 Key 可同时驱动 `Qwen/Qwen3-32B`、`Qwen/Qwen3-8B`、`BAAI/bge-m3` 与 `BAAI/bge-reranker-v2-m3`（也可替换为 DeepSeek 或通义千问兼容接口）；
+- `LLM_API_KEY`：默认兼容硅基流动（`https://api.siliconflow.cn/v1`），单个 Key 可同时驱动 `Qwen/Qwen2.5-14B-Instruct`（主模型）、`Qwen/Qwen2.5-7B-Instruct`（快模型）、`BAAI/bge-m3` 与 `BAAI/bge-reranker-v2-m3`（也可替换为 DeepSeek 或通义千问兼容接口）；
 - `AMAP_API_KEY`：高德开放平台 **Web服务** Key（未配置时自动降级为内置 10 城离线数据集）。
 
 ### 2. 启动基础设施与服务
@@ -122,7 +122,17 @@ uv run python -m evals.run_eval --require-prod-infra --judge-model deepseek-ai/D
 uv run python -m evals.benchmark_perf --limit 10
 ```
 
-运行完成后，汇总 Markdown 报告自动写入 `docs/benchmarks/golden_set_eval_report.md` 与 `docs/benchmarks/perf_benchmark_report.md`（逐样本原始 JSON 明细保存在本地 `backend/evals/results/`）。
+运行完成后，汇总 Markdown 报告自动写入 [docs/benchmarks/golden_set_eval_report.md](docs/benchmarks/golden_set_eval_report.md) 与 [docs/benchmarks/perf_benchmark_report.md](docs/benchmarks/perf_benchmark_report.md)（逐样本原始 JSON 明细保存在本地 `backend/evals/results/`）。
+
+### 实测基准摘要（`PostgreSQL+pgvector` + `Redis` + 高德实况 API）
+
+- **50 条 Golden Set 多基线消融**（生成模型 `Qwen2.5-14B/7B-Instruct`，独立裁判 `deepseek-ai/DeepSeek-V3`）：
+  - **整单硬约束通过率**：`direct_llm` `24.0%` → `rag_no_validator` `26.0%` → **`full_agent` `88.0%`**（原子约束满足率 `98.7%`）；
+  - **正文引用忠实准确率**：`direct_llm` `0.0%` → `rag_no_validator` `46.0%` → **`full_agent` `96.0%`**，高德实况核验未核实/不存在 POI 比例 `0.00%`。
+- **检索并发、SSE 首字延迟与 Token 消耗**（`N = 10`，真实本地 `uvicorn` TCP 流式采样）：
+  - **检索 I/O 耗时 (P50 / P95)**：串行无缓存 `5738 ms / 6978 ms` → `asyncio.gather` 并行冷缓存 `4152 ms / 6526 ms` → **Redis 热缓存命中 `19 ms / 22 ms`**；
+  - **流式首包与报告 TTFT**：SSE 首帧到达 P50 `3 ms`，报告节点流式首字延迟（TTFT）**P50 `0.23 s` / P95 `0.33 s`**；
+  - **Token 消耗对比**：6 工具多轮原始 JSON ReAct 基线平均 `26,374` tokens/次 → 五节点快慢模型分层 + 证据摘要裁剪平均 **`10,127` tokens/次（降幅 `61.6%`）**。
 
 ---
 
