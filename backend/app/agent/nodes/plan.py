@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from datetime import date, timedelta
 from typing import Any
@@ -19,6 +20,8 @@ from app.observability.langfuse_tracer import tracer
 from app.rag.pipeline import rag_pipeline
 from app.schemas.domain import BudgetAllocation, DayOutline, TripOutline, UserConstraints
 from app.validators.schedule_validator import PACE_LIMIT_MINUTES, WEEKDAY_NAMES_CN
+
+logger = logging.getLogger(__name__)
 
 
 def _estimate_intercity_roundtrip(origin: str, destination: str) -> float:
@@ -200,7 +203,7 @@ async def plan_node(state: TravelAgentState) -> dict[str, Any]:
     safe_emit({"event": "node.start", "node": "plan", "label": "行程拆解与大纲规划"})
 
     cache_key = cache_manager.build_key(
-        "trip_outline_v3",
+        "trip_outline_v4",
         {"c": constraints.model_dump(), "retry": retry_count, "repair": repair_hint},
     )
     cached_outline = await cache_manager.get_json(cache_key)
@@ -213,10 +216,10 @@ async def plan_node(state: TravelAgentState) -> dict[str, Any]:
         ret_date = (
             date.fromisoformat(constraints.start_date) + timedelta(days=max(0, constraints.days - 1))
         ).isoformat()
-        pref_kw = " ".join(constraints.must_visit[:3] + constraints.preferences[:2]).strip()
-        poi_tasks = [mcp_client.search_pois(city=constraints.destination, keywords="风景名胜 旅游景点", limit=10)]
-        if pref_kw:
-            poi_tasks.append(mcp_client.search_pois(city=constraints.destination, keywords=pref_kw, limit=6))
+        poi_tasks = [mcp_client.search_pois(city=constraints.destination, keywords="旅游景点", limit=10)]
+        for mv in constraints.must_visit[:3]:
+            if mv.strip():
+                poi_tasks.append(mcp_client.search_pois(city=constraints.destination, keywords=mv.strip(), limit=4))
 
         gathered = await asyncio.gather(
             *poi_tasks,
@@ -312,7 +315,8 @@ async def plan_node(state: TravelAgentState) -> dict[str, Any]:
                 llm_outline.start_date = constraints.start_date
                 llm_outline.pace = constraints.pace
                 outline = llm_outline
-            except Exception:
+            except Exception as exc:
+                logger.warning("plan_node LLM outline failed (%s); falling back to base_outline.", exc)
                 outline = base_outline
         else:
             outline = base_outline

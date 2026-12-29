@@ -296,7 +296,7 @@ async def clarify_node(state: TravelAgentState) -> dict[str, Any]:
     today_wd_cn = WEEKDAY_NAMES_CN[today.weekday()]
     det_date, det_days, calendar_locked = parse_natural_date_and_days(raw_query, today=today)
 
-    cache_key = cache_manager.build_key("clarify_extract_v2", {"q": raw_query, "today": today.isoformat()})
+    cache_key = cache_manager.build_key("clarify_extract_v3", {"q": raw_query, "today": today.isoformat()})
     cached_ext = await cache_manager.get_json(cache_key)
     p_tokens, c_tokens, cost_usd = 0, 0, 0.0
 

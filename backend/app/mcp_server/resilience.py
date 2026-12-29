@@ -19,7 +19,8 @@ class AsyncRateLimiter:
     """Sliding-interval QPS limiter protecting upstream quotas (e.g. Amap 3 QPS personal key limit)."""
 
     def __init__(self, qps: int) -> None:
-        self._min_interval = 1.0 / max(1, qps)
+        # Add 15% safety margin so network jitter never trips Amap's 1s server-side QPS window
+        self._min_interval = 1.15 / max(1, qps)
         self._lock = asyncio.Lock()
         self._last_call = 0.0
 
@@ -75,7 +76,7 @@ async def execute_resilient_tool(
             try:
                 result = await asyncio.wait_for(
                     primary_call(),
-                    timeout=settings.mcp_tool_timeout_seconds,
+                    timeout=max(settings.mcp_tool_timeout_seconds, 22.0),
                 )
                 await cache_manager.set_json(
                     cache_key,
@@ -125,7 +126,7 @@ async def execute_resilient_tool(
     await cache_manager.set_json(
         cache_key,
         {"provider": fallback_provider_name, "degraded": degraded_flag, "data": fb_result.model_dump()},
-        ttl_seconds=min(ttl_seconds, 1800),
+        ttl_seconds=45 if degraded_flag else min(ttl_seconds, 1800),
     )
     return ToolEnvelope[T](
         ok=True,

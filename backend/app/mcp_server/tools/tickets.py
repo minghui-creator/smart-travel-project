@@ -147,7 +147,12 @@ def _match_station_telecode(place_name: str, stations: dict[str, str]) -> tuple[
 
 
 def _extract_12306_price_and_mode(dto: dict[str, Any], train_code: str) -> tuple[float, str] | None:
-    is_high_speed = train_code.startswith(("G", "D", "C"))
+    train_cls = str(dto.get("train_class_name") or "")
+    is_high_speed = (
+        train_code.startswith(("G", "D", "C"))
+        or train_cls.startswith(("高", "动", "城"))
+        or bool(str(dto.get("zy_price") or "").strip().isdigit() and int(str(dto.get("zy_price"))) > 0)
+    )
     seat_candidates = [
         ("ze_price", "高铁/动车二等座" if is_high_speed else "动集/快速二等座"),
         ("yz_price", "普速硬座"),
@@ -395,6 +400,126 @@ async def _query_live_12306_and_amap(req: TicketQueryRequest) -> TicketQueryOutp
             ret_no = str(best_ret["train_no"]) if best_ret else f"{best_out['train_no']}(返)"
             ret_dep = str(best_ret["depart_time"]) if best_ret else "17:30"
             ret_arr = str(best_ret["arrive_time"]) if best_ret else _format_minutes_after("17:30", ret_dur)
+
+            # Smart County-Station Upgrade:
+            # If the ONLY direct train from a county station arrives very late (>= 20:00) AND returns very early (<= 09:00),
+            # check if transferring via the nearby prefecture/provincial rail hub gives a daytime arrival + afternoon return!
+            direct_wastes_two_days = (
+                _hhmm_to_min(best_out["arrive_time"]) >= 20 * 60
+                and best_ret is not None
+                and _hhmm_to_min(ret_dep) <= 9 * 60
+            )
+            if direct_wastes_two_days:
+                orig_geo_hint = await _amap_resolve_place_hierarchy(orig)
+                nearby_hubs: list[str] = []
+                for cand_hub in (
+                    _clean_admin_name(orig_geo_hint.get("cityname", "")),
+                    *_PROVINCE_RAIL_HUBS.get(orig_geo_hint.get("pname", ""), [])[:2],
+                ):
+                    if cand_hub and cand_hub not in (orig, dest, _clean_admin_name(orig), _clean_admin_name(dest)) and cand_hub not in nearby_hubs:
+                        nearby_hubs.append(cand_hub)
+
+                for nhub in nearby_hubs[:2]:
+                    nhub_st = _match_station_telecode(nhub, stations)
+                    if not nhub_st or nhub_st[1] in (orig_st[1], dest_st[1]):
+                        continue
+                    l1_list = await _query_12306_public_trains(orig_st[1], nhub_st[1], out_date)
+                    l2_list = await _query_12306_public_trains(nhub_st[1], dest_st[1], out_date)
+                    if not l1_list or not l2_list:
+                        continue
+                    best_upg: tuple[dict[str, Any], dict[str, Any]] | None = None
+                    best_upg_sc = 1e9
+                    for l1 in l1_list:
+                        l1_arr = _hhmm_to_min(l1["arrive_time"])
+                        l1_dep = _hhmm_to_min(l1["depart_time"])
+                        if l1_dep < 390:
+                            continue
+                        for l2 in l2_list:
+                            l2_dep = _hhmm_to_min(l2["depart_time"])
+                            l2_arr = _hhmm_to_min(l2["arrive_time"])
+                            wait_m = l2_dep - l1_arr
+                            if 25 <= wait_m <= 180 and l2_arr <= _hhmm_to_min(best_out["arrive_time"]) - 150:
+                                sc = (l2_arr - l1_dep) + (float(l1["price_cny"]) + float(l2["price_cny"])) * 0.35
+                                if sc < best_upg_sc:
+                                    best_upg_sc = sc
+                                    best_upg = (l1, l2)
+                    if best_upg is not None:
+                        u1, u2 = best_upg
+                        rl1_list = await _query_12306_public_trains(dest_st[1], nhub_st[1], ret_date)
+                        rl2_list = await _query_12306_public_trains(nhub_st[1], orig_st[1], ret_date)
+                        ret_pair: tuple[dict[str, Any], dict[str, Any]] | None = None
+                        for rl1 in rl1_list:
+                            if _hhmm_to_min(rl1["depart_time"]) < 10 * 60 + 30:
+                                continue
+                            rl1_arr = _hhmm_to_min(rl1["arrive_time"])
+                            cands_rl2 = [
+                                x for x in rl2_list if 22 <= (_hhmm_to_min(x["depart_time"]) - rl1_arr) <= 180
+                            ]
+                            if cands_rl2:
+                                ret_pair = (rl1, min(cands_rl2, key=lambda x: _hhmm_to_min(x["arrive_time"])))
+                                break
+
+                        u_out_min = (
+                            int(u1["duration_minutes"])
+                            + (_hhmm_to_min(u2["depart_time"]) - _hhmm_to_min(u1["arrive_time"]))
+                            + int(u2["duration_minutes"])
+                        )
+                        u_out_price = round(float(u1["price_cny"]) + float(u2["price_cny"]), 1)
+                        if ret_pair:
+                            ru1, ru2 = ret_pair
+                            u_ret_min = (
+                                int(ru1["duration_minutes"])
+                                + (_hhmm_to_min(ru2["depart_time"]) - _hhmm_to_min(ru1["arrive_time"]))
+                                + int(ru2["duration_minutes"])
+                            )
+                            u_ret_price = round(float(ru1["price_cny"]) + float(ru2["price_cny"]), 1)
+                            u_ret_no = f"{ru1['train_no']}+{ru2['train_no']}(经{nhub})"
+                            u_ret_dep = ru1["depart_time"]
+                            u_ret_arr = ru2["arrive_time"]
+                            ret_desc = (
+                                f"返程 {ru1['train_no']}（{ru1['from_station']} {ru1['depart_time']}→{ru1['to_station']} {ru1['arrive_time']}）"
+                                f"换乘 {ru2['train_no']}（{ru2['depart_time']}→{ru2['to_station']} {ru2['arrive_time']}，合计{u_ret_price}元）"
+                            )
+                        else:
+                            u_ret_min = ret_dur
+                            u_ret_price = ret_price
+                            u_ret_no = ret_no
+                            u_ret_dep = ret_dep
+                            u_ret_arr = ret_arr
+                            ret_desc = f"返程直达 {ret_no}（{ret_dep}→{ret_arr}，{ret_price}元）"
+
+                        upg_note = (
+                            f"直达车 {best_out['train_no']} 到站较晚（{best_out['depart_time']}→{best_out['arrive_time']}，{best_out['price_cny']}元）且直达返程 {ret_no} 发车较早（{ret_dep}），"
+                            f"为留足首尾游玩时间，优选经【{nhub}】同日动车联程："
+                            f"去程 {u1['train_no']}（{u1['from_station']} {u1['depart_time']}→{u1['to_station']} {u1['arrive_time']}）"
+                            f"换乘 {u2['train_no']}（{u2['depart_time']}→{u2['to_station']} {u2['arrive_time']}，合计{u_out_price}元）；{ret_desc}。"
+                            f"（如倾向免换乘，也可直接购买 {best_out['from_station']}⇄{best_out['to_station']} 直达 {best_out['train_no']}/{ret_no}）"
+                        )
+                        return TicketQueryOutput(
+                            origin=orig,
+                            destination=dest,
+                            same_city=False,
+                            route_type="hub_transfer",
+                            recommended=TicketOption(
+                                train_no=f"{u1['train_no']}+{u2['train_no']}(经{nhub})",
+                                return_train_no=u_ret_no,
+                                mode="高铁/动车同日联程",
+                                return_mode="高铁/动车同日联程",
+                                depart_station=u1["from_station"],
+                                arrive_station=u2["to_station"],
+                                depart_time=u1["depart_time"],
+                                arrive_time=u2["arrive_time"],
+                                return_depart_time=u_ret_dep,
+                                return_arrive_time=u_ret_arr,
+                                duration_minutes=u_out_min,
+                                return_duration_minutes=u_ret_min,
+                                one_way_price_cny=u_out_price,
+                                return_price_cny=u_ret_price,
+                                round_trip_price_cny=round(u_out_price + u_ret_price, 1),
+                                transfer_note=upg_note,
+                            ),
+                            alternatives=[upg_note, *alt_lines],
+                        )
 
             note_parts = []
             if alt_lines:
@@ -759,7 +884,7 @@ async def _offline_fallback_schedule(req: TicketQueryRequest) -> TicketQueryOutp
 async def query_tickets_tool(req: TicketQueryRequest) -> ToolEnvelope[TicketQueryOutput]:
     return await execute_resilient_tool(
         tool_name="intercity_ticket_query",
-        cache_namespace="mcp_ticket_v3",
+        cache_namespace="mcp_ticket_v4",
         cache_params=req.model_dump(),
         ttl_seconds=settings.cache_ttl_ticket_seconds,
         output_model=TicketQueryOutput,

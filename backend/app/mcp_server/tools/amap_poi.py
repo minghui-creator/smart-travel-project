@@ -49,7 +49,22 @@ def _match_catalog_enrichment(city: str, poi_name: str) -> dict[str, Any] | None
 
 
 _NOISE_POI_PATTERN = re.compile(
-    r"(?:校区|教学楼|办公楼|实验楼|委员会|办事处|政府|法院|检察院|公安局|派出所|停车场|充电站|公厕|卫生间|厕所|售票处|游客中心|管理处|服务中心|门卫|东门|西门|南门|北门|正门|入口|出口)"
+    r"(?:校区|教学楼|办公楼|实验楼|委员会|办事处|政府|法院|检察院|公安局|派出所|停车场|充电站|公厕|卫生间|厕所|售票处|游客中心|管理处|服务中心|门卫|东门|西门|南门|北门|正门|入口|出口|地铁站|公交站|社区|宾馆|酒店|餐吧|餐厅)"
+)
+
+_EXCLUDED_TYPECODE_PREFIXES = (
+    "05",  # 餐饮服务
+    "0601", "0602", "0603", "0604",  # 商场超市/专卖店 (保留0610步行街)
+    "07",  # 生活服务
+    "09",  # 医疗保健
+    "10",  # 住宿服务
+    "12",  # 商务住宅
+    "13",  # 政府机构及社会团体
+    "15",  # 交通设施服务(地铁站/公交站/停车场)
+    "16",  # 金融保险
+    "17",  # 公司企业
+    "18",  # 道路附属设施
+    "20",  # 公共设施(公厕等)
 )
 
 
@@ -103,21 +118,25 @@ async def _amap_poi_live(req: POISearchRequest) -> POISearchOutput:
     meal_avg = float(city_cat.get("daily_meal_cny", 100.0))
 
     raw_kw = (req.keywords or "").strip()
-    search_kw = "风景名胜 旅游景点" if raw_kw in ("", "景点", "旅游景点", "热门景点") else raw_kw
+    is_general_kw = raw_kw in ("", "景点", "旅游景点", "热门景点", "风景名胜 旅游景点", "风景名胜")
+    search_kw = "旅游景点" if is_general_kw else raw_kw
+
+    query_params: dict[str, Any] = {
+        "key": settings.amap_api_key,
+        "keywords": search_kw,
+        "region": city_norm,
+        "city_limit": "true",
+        "page_size": min(req.limit + 8, 20),
+        "page_num": 1,
+        "show_fields": "business",
+    }
+    if is_general_kw:
+        query_params["types"] = "110000|110100|110200|140100|140200|080109"
 
     async with httpx.AsyncClient(timeout=settings.mcp_tool_timeout_seconds, trust_env=False) as client:
         resp = await client.get(
             "https://restapi.amap.com/v5/place/text",
-            params={
-                "key": settings.amap_api_key,
-                "keywords": search_kw,
-                "region": city_norm,
-                "city_limit": "true",
-                "types": "110000|110100|110200|140100",
-                "page_size": min(req.limit + 8, 20),
-                "page_num": 1,
-                "show_fields": "business",
-            },
+            params=query_params,
         )
         resp.raise_for_status()
         payload = resp.json()
@@ -125,16 +144,18 @@ async def _amap_poi_live(req: POISearchRequest) -> POISearchOutput:
         # If region-strict search yielded nothing (e.g. scenic town name like 乌镇/莫干山), retry without city_limit
         if str(payload.get("status")) == "1" and not payload.get("pois"):
             await amap_rate_limiter.acquire()
+            fallback_params: dict[str, Any] = {
+                "key": settings.amap_api_key,
+                "keywords": f"{city_norm} {search_kw}",
+                "page_size": min(req.limit + 6, 20),
+                "page_num": 1,
+                "show_fields": "business",
+            }
+            if is_general_kw:
+                fallback_params["types"] = "110000|110100|110200|140100|140200|080109"
             resp = await client.get(
                 "https://restapi.amap.com/v5/place/text",
-                params={
-                    "key": settings.amap_api_key,
-                    "keywords": f"{city_norm} {search_kw}",
-                    "types": "110000|110100|110200|140100",
-                    "page_size": min(req.limit + 6, 20),
-                    "page_num": 1,
-                    "show_fields": "business",
-                },
+                params=fallback_params,
             )
             resp.raise_for_status()
             payload = resp.json()
@@ -146,14 +167,33 @@ async def _amap_poi_live(req: POISearchRequest) -> POISearchOutput:
     seen_names: set[str] = set()
     seen_stems: set[str] = set()
     for raw in payload.get("pois", []):
-        name = str(raw.get("name", "")).strip()
-        if not name or name in seen_names or _NOISE_POI_PATTERN.search(name):
+        raw_name = str(raw.get("name", "")).strip()
+        typecode = str(raw.get("typecode") or "")
+        if not raw_name or typecode.startswith(_EXCLUDED_TYPECODE_PREFIXES):
             continue
-        # Skip sub-rocks / sub-gates inside a parent scenic spot (e.g. "青岛崂山国家级风景名胜区-海狮石")
+
+        # Handle seasonal "(暂停营业)" / "(暂停开放)" tags from Amap v5:
+        # Outdoor coastal beaches / parks remain open for seaside walks in winter; indoor closed venues are skipped.
+        winter_beach_note = ""
+        if any(tag in raw_name for tag in ("暂停营业", "暂停开放", "装修中", "闭馆")):
+            if any(k in raw_name for k in ("海水浴场", "海滩", "沙滩", "公园", "栈桥", "广场")):
+                raw_name = re.sub(r"[（(](?:暂停营业|暂停开放)[)）]", "", raw_name).strip()
+                winter_beach_note = "非泳期暂停下海游泳服务，海岸沙滩与堤坝礁石全天免费开放漫步观海"
+            else:
+                continue
+
+        name = raw_name
+        if name in seen_names or _NOISE_POI_PATTERN.search(name):
+            continue
+        # Normalize hyphenated or unhyphenated sub-spots inside a parent scenic area
+        # (e.g. "青岛崂山国家级风景名胜区-海狮石" or "青岛崂山国家级风景名胜区天心池" -> "青岛崂山风景区")
         if "-" in name and name.split("-", 1)[1].strip() not in raw_kw:
             parent_name = re.sub(r"(?:国家级|省级)", "", name.split("-", 1)[0]).strip()
             if len(parent_name) >= 3:
                 name = parent_name
+        m_sub = re.match(r"^(.+?(?:国家级|省级)?(?:风景名胜区|旅游度假区))([\u4e00-\u9fff]{2,6})$", name)
+        if m_sub and m_sub.group(2) not in raw_kw:
+            name = re.sub(r"(?:国家级|省级)", "", m_sub.group(1)).strip()
         stem = poi_dedup_stem(city_norm, name)
         if name in seen_names or (stem and stem in seen_stems):
             continue
@@ -203,7 +243,10 @@ async def _amap_poi_live(req: POISearchRequest) -> POISearchOutput:
         highlights_text = str(enrich.get("highlights") or " · ".join(live_highlight_parts))
 
         raw_week_tip = str(biz.get("opentime_week") or "")
-        if "周一" in raw_week_tip and ("关闭" in raw_week_tip or "闭馆" in raw_week_tip):
+        if winter_beach_note:
+            open_time = "00:00-23:59"
+            res_tip = winter_beach_note
+        elif "周一" in raw_week_tip and ("关闭" in raw_week_tip or "闭馆" in raw_week_tip):
             res_tip = "每周一闭馆维护，出行前请留意开放时段"
         elif enrich.get("reservation_tip"):
             res_tip = str(enrich["reservation_tip"])
@@ -335,7 +378,7 @@ async def search_pois_tool(req: POISearchRequest) -> ToolEnvelope[POISearchOutpu
     live_fn = (lambda: _amap_poi_live(req)) if settings.has_amap_key else None
     return await execute_resilient_tool(
         tool_name="amap_poi_search",
-        cache_namespace="mcp_poi_v3",
+        cache_namespace="mcp_poi_v4",
         cache_params=req.model_dump(),
         ttl_seconds=settings.cache_ttl_poi_seconds,
         output_model=POISearchOutput,

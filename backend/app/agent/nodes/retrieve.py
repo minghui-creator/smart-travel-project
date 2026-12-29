@@ -224,11 +224,12 @@ def _build_offline_fallback_itinerary(
             arr_parts = intercity_legs[0].arrive_time.split(":")
             arr_min = int(arr_parts[0]) * 60 + int(arr_parts[1]) + 35
             cursor_min = max(cursor_min, arr_min)
+            if cursor_min >= 16 * 60:
+                day_close_cap = 21 * 60 + 30
         if d_i == outline.days - 1 and len(intercity_legs) >= 2:
             dep_parts = intercity_legs[-1].depart_time.split(":")
             ret_dep_min = int(dep_parts[0]) * 60 + int(dep_parts[1]) - 50
-            if ret_dep_min > cursor_min + 60:
-                day_close_cap = min(day_close_cap, ret_dep_min)
+            day_close_cap = min(day_close_cap, ret_dep_min)
 
         stops_built: list[ItineraryStop] = []
         used_active_min = 0
@@ -368,7 +369,7 @@ async def parallel_retrieve_node(state: TravelAgentState) -> dict[str, Any]:
             poi_tasks.append(
                 mcp_client.search_pois(
                     city=outline.destination,
-                    keywords="风景名胜 旅游景点",
+                    keywords="旅游景点",
                     exclude_monday_closed=(is_monday and retry_count > 0),
                     limit=8,
                 )
@@ -377,8 +378,8 @@ async def parallel_retrieve_node(state: TravelAgentState) -> dict[str, Any]:
     poi_tasks.append(
         mcp_client.search_pois(
             city=outline.destination,
-            keywords="风景名胜 旅游景点",
-            limit=8,
+            keywords="旅游景点",
+            limit=10,
         )
     )
 
@@ -553,8 +554,8 @@ async def parallel_retrieve_node(state: TravelAgentState) -> dict[str, Any]:
     def _within_same_day_cluster(existing: list[tuple[POIResultItem, str]], cand_p: POIResultItem) -> bool:
         if not existing or not cand_p.location or not existing[0][0].location:
             return True
-        # Prevent cross-bay / opposite-end-of-city 3-hour bus rides on the same day (> 28 km straight-line)
-        return haversine_km(existing[0][0].location, cand_p.location) <= 28.0
+        # Keep same-day stops within 18 km straight-line so mountain suburbs (e.g. Laoshan) don't mix with downtown
+        return haversine_km(existing[0][0].location, cand_p.location) <= 18.0
 
     for day_out in outline.daily_outlines:
         wd = date.fromisoformat(day_out.date_str).weekday() if day_out.date_str else 5
@@ -572,8 +573,11 @@ async def parallel_retrieve_node(state: TravelAgentState) -> dict[str, Any]:
                     and (
                         cand_name in p.name
                         or p.name in cand_name
-                        or (cand_stem and len(cand_stem) >= 2 and cand_stem in p.name)
-                        or cand_name[:2] in p.name
+                        or (
+                            cand_stem
+                            and len(cand_stem) >= 2
+                            and (cand_stem in p.name or poi_dedup_stem(outline.destination, p.name) in cand_stem)
+                        )
                     )
                 ),
                 None,
