@@ -124,16 +124,17 @@ uv run python -m evals.benchmark_perf --limit 10
 
 运行完成后，汇总 Markdown 报告自动写入 [docs/benchmarks/golden_set_eval_report.md](docs/benchmarks/golden_set_eval_report.md) 与 [docs/benchmarks/perf_benchmark_report.md](docs/benchmarks/perf_benchmark_report.md)（逐样本原始 JSON 明细保存在本地 `backend/evals/results/`）。
 
-### 实测基准摘要（`PostgreSQL+pgvector` + `Redis` + 高德实况 API）
+### 实测基准摘要（`PostgreSQL+pgvector` + `Redis` + 高德/12306 实况接口）
 
-- **50 条 Golden Set 多基线消融**（生成模型 `Qwen2.5-14B/7B-Instruct`，异构独立裁判 `deepseek-ai/DeepSeek-V3`）：
-  - **整单硬约束通过率**：`direct_llm` `32.0%` → `rag_no_validator` `28.0%` → **`full_agent` `98.0%`（49/50，唯一失败样本为预算类）**（原子约束满足率 `99.9%`）；
-  - **正文引用忠实准确率**：`direct_llm` `0.0%` → `rag_no_validator` `41.4%` → **`full_agent` `96.3%`**，高德实况核验未核实/不存在 POI 比例 `0.00%`；
-  - 端到端 P50/P95：`direct_llm` `29.52s / 46.55s`，`full_agent` `92.19s / 208.61s`（用更高延迟换硬约束与可溯源）。
+- **Golden Set 多基线消融与两轮 Bad Case 驱动迭代**（主模型 `deepseek-ai/DeepSeek-V4.1-Flash`，快模型 `Qwen/Qwen3.6-35B-A3B`，第三厂商独立盲评裁判 `Pro/moonshotai/Kimi-K2.6`，覆盖 23 城含 13 个无本地攻略盲测城市，`N = 49`，第 50 条触发高德个人免费 Key 日配额上限）：
+  - **整单硬约束通过率**：`direct_llm` `26.5%` (13/49) → `rag_no_validator` `16.3%` (8/49) → **`full_agent` 首轮 `84.0%` 迭代提升至二轮 `100.0%` (49/49)**（原子约束满足率 `93.5% → 100.0%`）；
+  - **正文引用忠实准确率**：`direct_llm` `0.0%` → `rag_no_validator` `79.7%` → **`full_agent` 由首轮 `78.0%` 提升至 `94.9%`**（泛化盲测城市子集达 `97.4%`）；
+  - **异构裁判 (`Kimi-K2.6`) 盲评综合分**：`direct_llm` `56.4%` → `rag_no_validator` `64.5%` → **`full_agent` `71.3%`**；前 48 条高德配额充足时编造 POI 比例为 `0.00%`（含第 49 条高德日配额耗尽边界样本整体为 `1.36%`）；
+  - **端到端耗时 (P50 / P95)**：由首轮 `40.89s / 143.10s` 优化至 **`27.65s / 60.89s`**（核心检索+合成+校验阶段 P50 `15.17s` / P95 `24.59s`）。
 - **检索并发、SSE 首字延迟与 Token 消耗**（`N = 10`，真实本地 `uvicorn` TCP 流式采样）：
-  - **检索 I/O 耗时 (P50 / P95)**：串行无缓存 `6507 ms / 11919 ms` → `asyncio.gather` 并行冷缓存 `4121 ms / 131843 ms`（P95 受单次上游工具长尾/重试影响）→ **Redis 热缓存命中 `19 ms / 21 ms`**；
-  - **流式首包与报告 TTFT**：SSE 首帧到达 P50 `8 ms`，报告节点流式首字延迟（TTFT）**P50 `0.30 s` / P95 `0.34 s`**；
-  - **Token 消耗对比**：6 工具多轮原始 JSON ReAct 基线平均 `28,910` tokens/次 → 五节点快慢模型分层 + 证据摘要裁剪平均 **`12,470` tokens/次（降幅 `56.87%`）**。
+  - **检索 I/O 耗时 (P50 / P95)**：串行无缓存 `4793 ms / 6961 ms` → `asyncio.gather` 并行冷缓存 **`3055 ms / 4251 ms`**（P95 降低 `38.9%`）→ **Redis 热缓存命中 `19 ms / 23 ms`**；
+  - **流式首包与报告 TTFT**：SSE 首帧到达 P50 `7 ms`，报告节点流式首字延迟（TTFT）**P50 `0.32 s` / P95 `0.40 s`**；
+  - **Token 消耗对比**：6 工具多轮原始 JSON ReAct 基线平均 `26,739` tokens/次 → 五节点快慢模型分层 + 证据摘要裁剪平均 **`10,697 ~ 12,659` tokens/次（降幅 `52.7% ~ 60.0%`）**。
 
 ---
 

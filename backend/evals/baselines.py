@@ -47,7 +47,7 @@ async def run_direct_llm_baseline(query: str) -> BaselineRunResult:
     sys_prompt = (
         "你是一位中国城市旅游规划师。请根据用户的出行需求制定详细旅行方案，"
         "输出结构化行程数据 `itinerary`（包含每日日期、星期、景点、起止时间、游玩时长、门票价格、开放时间、市内交通耗时与费用、餐饮住宿预算、跨城交通）"
-        "以及完整的 Markdown 行程报告 `report_markdown`。\n"
+        "以及简明的 Markdown 行程报告 `report_markdown`（控制在 300~400 字以内，不要重复罗列）。\n"
         f"日期约定：若用户仅提到'周末'，默认从最近周六（{upcoming_sat}）起算；若提到'周日周一'，从对应周日起算。"
     )
     parsed, metrics = await llm_gateway.generate_structured(
@@ -55,7 +55,7 @@ async def run_direct_llm_baseline(query: str) -> BaselineRunResult:
         sys_prompt,
         f"用户出行需求：{query}",
         fast=False,
-        max_tokens=6000,
+        max_tokens=8192,
     )
     elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
     return BaselineRunResult(
@@ -152,7 +152,7 @@ async def run_rag_no_validator_baseline(query: str) -> BaselineRunResult:
         sys_prompt,
         user_prompt,
         fast=False,
-        max_tokens=6000,
+        max_tokens=8192,
     )
     elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
     return BaselineRunResult(

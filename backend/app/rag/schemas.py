@@ -19,7 +19,7 @@ class KBChunk(BaseModel):
 class QueryRewriteOutput(BaseModel):
     rewritten_queries: list[str] = Field(
         min_length=1,
-        max_length=5,
+        max_length=10,
         description="针对开放时间/门票、片区顺路串联、住宿餐饮预算改写出的多路检索子查询",
     )
     extracted_keywords: list[str] = Field(default_factory=list)

@@ -226,21 +226,31 @@ def _station_penalty(city: str, station: str) -> float:
     return 120.0
 
 
-def _pick_outbound_train(trains: list[dict[str, Any]], city: str = "") -> dict[str, Any]:
+def _train_type_penalty(train_no: str) -> float:
+    """Prefer G/D/C high-speed/EMU trains over slow K/T/Z trains when available."""
+    code = (train_no or "").strip().upper()
+    if code.startswith(("G", "D", "C")):
+        return 0.0
+    return 110.0
+
+
+def _pick_outbound_train(trains: list[dict[str, Any]], city: str = "", dest_city: str = "") -> dict[str, Any]:
     def _score(t: dict[str, Any]) -> float:
         dep = _hhmm_to_min(t["depart_time"])
-        # Ideal weekend outbound departure: 06:40 - 10:30
-        if 400 <= dep <= 630:
+        # Ideal weekend outbound departure: 07:00 - 10:20
+        if 420 <= dep <= 620:
             time_pen = 0.0
-        elif 360 <= dep < 400 or 630 < dep <= 780:
+        elif 370 <= dep < 420 or 620 < dep <= 760:
             time_pen = 80.0
         else:
             time_pen = 220.0
         return (
             float(t["duration_minutes"])
-            + float(t["price_cny"]) * 0.45
+            + float(t["price_cny"]) * 0.35
             + time_pen
+            + _train_type_penalty(str(t.get("train_no", "")))
             + _station_penalty(city, str(t.get("from_station", "")))
+            + _station_penalty(dest_city, str(t.get("to_station", "")))
         )
 
     return min(trains, key=_score)
@@ -267,21 +277,25 @@ def _pick_feeder_leg1_train(trains: list[dict[str, Any]], city: str = "") -> dic
     return min(trains, key=_score)
 
 
-def _pick_return_train(trains: list[dict[str, Any]], city: str = "") -> dict[str, Any]:
+def _pick_return_train(trains: list[dict[str, Any]], city: str = "", dest_city: str = "") -> dict[str, Any]:
     def _score(t: dict[str, Any]) -> float:
         dep = _hhmm_to_min(t["depart_time"])
-        # Ideal return departure: 15:00 - 20:30 so afternoon sightseeing is preserved
-        if 900 <= dep <= 1230:
+        # Ideal return departure: 17:00 - 20:40 so full Day 2 sightseeing is preserved
+        if 1020 <= dep <= 1240:
             time_pen = 0.0
-        elif 720 <= dep < 900:
-            time_pen = 95.0
+        elif 930 <= dep < 1020 or 1240 < dep <= 1300:
+            time_pen = 55.0
+        elif 780 <= dep < 930:
+            time_pen = 135.0
         else:
-            time_pen = 230.0
+            time_pen = 250.0
         return (
             float(t["duration_minutes"])
-            + float(t["price_cny"]) * 0.40
+            + float(t["price_cny"]) * 0.35
             + time_pen
+            + _train_type_penalty(str(t.get("train_no", "")))
             + _station_penalty(city, str(t.get("from_station", "")))
+            + _station_penalty(dest_city, str(t.get("to_station", "")))
         )
 
     return min(trains, key=_score)
@@ -411,8 +425,8 @@ async def _query_live_12306_and_amap(req: TicketQueryRequest) -> TicketQueryOutp
         out_trains = await _query_12306_public_trains(orig_st[1], dest_st[1], out_date)
         if out_trains:
             ret_trains = await _query_12306_public_trains(dest_st[1], orig_st[1], ret_date)
-            best_out = _pick_outbound_train(out_trains, orig)
-            best_ret = _pick_return_train(ret_trains, dest) if ret_trains else None
+            best_out = _pick_outbound_train(out_trains, orig, dest)
+            best_ret = _pick_return_train(ret_trains, dest, orig) if ret_trains else None
 
             alt_lines = [
                 f"去程备选 {t['train_no']} ({t['from_station']} {t['depart_time']}→{t['to_station']} {t['arrive_time']}, 历时{t['duration_minutes']}分, {t['price_cny']}元)"
@@ -910,7 +924,7 @@ async def _offline_fallback_schedule(req: TicketQueryRequest) -> TicketQueryOutp
 async def query_tickets_tool(req: TicketQueryRequest) -> ToolEnvelope[TicketQueryOutput]:
     return await execute_resilient_tool(
         tool_name="intercity_ticket_query",
-        cache_namespace="mcp_ticket_v5",
+        cache_namespace="mcp_ticket_v6",
         cache_params=req.model_dump(),
         ttl_seconds=settings.cache_ttl_ticket_seconds,
         output_model=TicketQueryOutput,

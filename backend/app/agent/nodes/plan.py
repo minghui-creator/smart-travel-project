@@ -80,7 +80,7 @@ def _build_outline_from_live_or_catalog(
     transit_budget = round(20.0 * c.days, 0)
     ticket_budget = max(0.0, round(remaining - hotel_budget - dining_budget - transit_budget, 0))
 
-    base_stops_per_day = 2 if c.pace == "relaxed" else (3 if c.pace == "moderate" else 4)
+    base_stops_per_day = 3 if c.pace in ("relaxed", "moderate") else 4
     used_ids: set[str] = set()
     daily_outlines: list[DayOutline] = []
 
@@ -203,7 +203,7 @@ async def plan_node(state: TravelAgentState) -> dict[str, Any]:
     safe_emit({"event": "node.start", "node": "plan", "label": "行程拆解与大纲规划"})
 
     cache_key = cache_manager.build_key(
-        "trip_outline_v4",
+        "trip_outline_v6",
         {"c": constraints.model_dump(), "retry": retry_count, "repair": repair_hint},
     )
     cached_outline = await cache_manager.get_json(cache_key)
@@ -217,7 +217,7 @@ async def plan_node(state: TravelAgentState) -> dict[str, Any]:
             date.fromisoformat(constraints.start_date) + timedelta(days=max(0, constraints.days - 1))
         ).isoformat()
         poi_tasks = [mcp_client.search_pois(city=constraints.destination, keywords="旅游景点", limit=10)]
-        for mv in constraints.must_visit[:3]:
+        for mv in constraints.must_visit[:5]:
             if mv.strip():
                 poi_tasks.append(mcp_client.search_pois(city=constraints.destination, keywords=mv.strip(), limit=4))
 
@@ -285,7 +285,7 @@ async def plan_node(state: TravelAgentState) -> dict[str, Any]:
                     "核心规划准则：\n"
                     "1. **优先选择城市公认王牌地标，严禁同质化重复**：例如去青岛应优先串联市南老城核心线（栈桥、信号山/大学路、八大关、第二/第三海水浴场、五四广场、小麦岛）与崂山核心景区（太清/仰口），绝不连续多天安排同一个度假区或偏远重名点；\n"
                     "2. **严格按地理片区聚类分天**：同一天的 candidate_pois 必须位于同一或相邻城区（单程公交 ≤ 50 分钟），像崂山等远郊大景区单独安排一天，绝不把东郊崂山和西海岸黄岛塞在同一天跨海折返；\n"
-                    "3. **尊重跨城上下车时刻与闭馆红线**：周一（weekday_cn=='周一'）避开周一闭馆博物馆；去程中午前后才抵达时 Day 1 仅排下午 1~2 个市区顺路点；"
+                    "3. **尊重跨城上下车时刻与闭馆红线**：用户 must_visit 点名的全部景点必须优先排入行程！若某个必去场馆（如博物馆/美术馆/故宫/豫园）周一闭馆，必须将其优先排在非周一的那一天（如周日 Day 1），周一 Day 2 排全天开放的公园/街区/古镇；去程中午前后才抵达时 Day 1 仅排下午 1~2 个市区顺路点；"
                     f"{season_hint}\n"
                     "4. candidate_pois 填写真实具体的主景区标准名（不要带'-某块石头/某大门'这类细碎后缀），系统下一步会逐个调高德精确核验；budget_allocation 城际交通与实查往返一致且总和 ≤ budget_target_cny。"
                 )
@@ -314,6 +314,53 @@ async def plan_node(state: TravelAgentState) -> dict[str, Any]:
                     d_out.weekday_cn = WEEKDAY_NAMES_CN[cur_d.weekday()]
                 llm_outline.start_date = constraints.start_date
                 llm_outline.pace = constraints.pace
+
+                def _is_mon_closed_name(nm: str) -> bool:
+                    return (
+                        any(k in nm for k in ("博物", "美术馆", "纪念馆", "故宫", "中山陵", "总统府", "豫园"))
+                        and "啤酒" not in nm
+                        and "东馆" not in nm
+                        and "老街" not in nm
+                    )
+
+                # 1. If LLM placed a Monday-closed museum/palace on Monday, swap it to a non-Monday day (e.g. Sunday!)
+                non_mon_days = [d for d in llm_outline.daily_outlines if d.weekday_cn != "周一"]
+                for d_out in llm_outline.daily_outlines:
+                    if d_out.weekday_cn == "周一" and non_mon_days:
+                        stay_mon: list[str] = []
+                        for p_name in d_out.candidate_pois:
+                            if _is_mon_closed_name(p_name):
+                                swap_day = non_mon_days[0]
+                                open_idx = next(
+                                    (i for i, sp in enumerate(swap_day.candidate_pois) if not _is_mon_closed_name(sp)),
+                                    None,
+                                )
+                                if open_idx is not None and len(swap_day.candidate_pois) >= 3:
+                                    moved_open = swap_day.candidate_pois.pop(open_idx)
+                                    stay_mon.append(moved_open)
+                                if p_name not in swap_day.candidate_pois:
+                                    swap_day.candidate_pois.insert(0, p_name)
+                            else:
+                                stay_mon.append(p_name)
+                        d_out.candidate_pois = stay_mon
+
+                # 2. Ensure every user must_visit landmark is present in daily_outlines on an open weekday
+                all_cands_flat = " ".join(p for d in llm_outline.daily_outlines for p in d.candidate_pois)
+                for mv in constraints.must_visit:
+                    mv_clean = mv.strip()
+                    if not mv_clean or mv_clean in all_cands_flat:
+                        continue
+                    is_mon_closed_mv = _is_mon_closed_name(mv_clean)
+                    target_day = next(
+                        (
+                            d
+                            for d in llm_outline.daily_outlines
+                            if not (is_mon_closed_mv and d.weekday_cn == "周一")
+                        ),
+                        llm_outline.daily_outlines[0] if llm_outline.daily_outlines else None,
+                    )
+                    if target_day is not None:
+                        target_day.candidate_pois.insert(0, mv_clean)
                 outline = llm_outline
             except Exception as exc:
                 logger.warning("plan_node LLM outline failed (%s); falling back to base_outline.", exc)

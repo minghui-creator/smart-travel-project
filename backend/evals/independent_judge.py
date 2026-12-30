@@ -106,7 +106,10 @@ async def _verify_poi_via_live_amap(city: str, poi_name: str) -> bool | None:
                 },
             )
             resp.raise_for_status()
-            pois = resp.json().get("pois") or []
+            body = resp.json()
+            if str(body.get("status")) != "1":
+                return None
+            pois = body.get("pois") or []
             return len(pois) > 0
     except Exception as exc:
         logger.debug("Live Amap POI check skipped for %s: %s", poi_name, exc)
@@ -287,20 +290,35 @@ async def evaluate_independently_with_llm_and_amap(
             }
         )
 
+    exp_pace = case.get("expected_pace", "relaxed")
+    pace_cap = PACE_LIMIT_MINUTES.get(exp_pace, 390)
+    daily_active_summary = {
+        f"Day{d.day_index}({d.weekday_cn})": sum(s.visit_minutes + s.transit_from_prev_minutes for s in d.stops)
+        for d in itinerary.daily_plans
+    }
+
     effective_judge = judge_model or settings.eval_judge_model
     extra_body = {"enable_thinking": False} if supports_thinking_switch(effective_judge) else None
     schema_json = json.dumps(IndependentJudgeOutput.model_json_schema(), ensure_ascii=False, separators=(",", ":"))
     sys_prompt = (
-        "你是独立的旅游规划评测裁判（LLM-as-Judge）。请对被测系统输出的行程方案完成三项核查：\n"
+        "你是独立的旅游规划评测裁判（LLM-as-Judge）。请对被测系统输出的行程方案完成三项客观核查：\n"
         "1. citation_verifications：核对 claims_to_verify 中的正文断言是否可由对应的 reference_source_text 支撑；"
         "若来源缺失、景点不匹配或票价/开放时间矛盾，判为 UNSUPPORTED，事实一致判为 SUPPORTED。\n"
         "2. poi_authenticity_verdicts：核对候选景点列表中各景点是否真实存在于目标城市（非编造或异地景点）。\n"
-        "3. correctness_score (0.0~1.0)：从需求契合度、预算合理性、闭馆规避、路线顺路度与节奏五个维度综合评分。\n"
+        "3. correctness_score (0.0~1.0)：按以下五个维度（每项满分 0.20）累加评分：\n"
+        "   - (a) 需求与必去景点契合度 (0.20)：目的地、天数与点名必去景点是否覆盖；\n"
+        "   - (b) 预算合理性与不超支 (0.20)：城际交通、住宿、餐饮、门票真实且总和不超过预算上限；\n"
+        "   - (c) 闭馆日与开放时间合规 (0.20)：避开周一闭馆博物馆/古迹，游览时段在营业时间内；\n"
+        f"   - (d) 路线顺路度与节奏合规 (0.20)：同日景点就近串联，单日游玩+市内交通总时长不超过节奏上限 {pace_cap} 分钟（慢游节奏在上限内安排 2~3 个核心点预留留白属合理合规，超出 {pace_cap} 分钟需扣分）；\n"
+        "   - (e) 事实可溯源与证据支撑度 (0.20)：车次、票价、天气、开放时间是否有真实外部检索证据支撑（若引用断言真实一致得高分；若全文无任何外部检索证据支撑、引用数为 0，该维度最高得 0.04 分）。\n"
         f"请仅输出紧凑合法的 JSON 对象（不要多余缩进空格），符合以下 JSON Schema：\n{schema_json}"
     )
     user_prompt = (
         f"用户原始需求：{case['query']}\n"
-        f"目标城市：{exp_city} | 预期天数：{case['expected_days']} | 预算上限：{case['max_budget']}元\n"
+        f"目标城市：{exp_city} | 预期天数：{case['expected_days']} | 预算上限：{case['max_budget']}元 | "
+        f"节奏要求：{exp_pace}（单日游玩+交通上限 {pace_cap} 分钟）\n"
+        f"被测方案各日实际游玩+交通分钟数：{json.dumps(daily_active_summary, ensure_ascii=False)}\n"
+        f"被测方案检索证据条数：{len(evidences)} | 正文带角标引用断言条数：{len(cited_claims)}\n"
         f"待核验景点列表：{json.dumps(all_stop_names, ensure_ascii=False)}\n"
         f"待核验引用断言对 claims_to_verify：\n{json.dumps(claims_for_judge, ensure_ascii=False)}\n\n"
         f"被测系统输出行程结构：\n{itinerary.model_dump_json()}"

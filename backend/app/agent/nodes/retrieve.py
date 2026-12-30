@@ -156,19 +156,103 @@ async def _synthesize_itinerary_with_llm(
     itinerary.pace = constraints.pace
     if intercity_legs:
         itinerary.intercity_legs = intercity_legs
+
+    poi_evs = [ev for ev in evidences.values() if ev.source_type == "amap_poi"]
+    route_evs = [ev for ev in evidences.values() if ev.source_type == "amap_route"]
+    seen_trip_stems: set[str] = set()
+
     for idx, d_plan in enumerate(itinerary.daily_plans):
         if idx < len(outline.daily_outlines):
             d_plan.day_index = outline.daily_outlines[idx].day_index
             d_plan.date_str = outline.daily_outlines[idx].date_str
             d_plan.weekday_cn = outline.daily_outlines[idx].weekday_cn
+        if "WEATHER-01" in evidences:
+            d_plan.weather_evidence_id = "WEATHER-01"
+            fc_list = evidences["WEATHER-01"].structured_data.get("forecasts") or []
+            if fc_list:
+                fc = fc_list[min(idx, len(fc_list) - 1)]
+                d_plan.weather_summary = (
+                    f"{fc.get('day_weather', '晴')}，{fc.get('temp_min', 5)}~{fc.get('temp_max', 14)}°C"
+                    f"（{fc.get('wind', '微风')}）"
+                )
+
+        deduped_stops: list[ItineraryStop] = []
+        for stop in d_plan.stops:
+            st_stem = poi_dedup_stem(outline.destination, stop.poi_name)
+            if st_stem and st_stem in seen_trip_stems:
+                continue
+            if st_stem:
+                seen_trip_stems.add(st_stem)
+            deduped_stops.append(stop)
+        d_plan.stops = deduped_stops
+
+        prev_poi_name = ""
         for st_idx, stop in enumerate(d_plan.stops, start=1):
             stop.stop_index = st_idx
-            if not (stop.highlights or "").strip():
+            # Find authoritative POI-xx evidence so price/hours/closures never drift from citation
+            matched_poi_ev: EvidenceItem | None = None
+            for eid in stop.evidence_ids:
+                cand_ev = evidences.get(eid)
+                if cand_ev and cand_ev.source_type == "amap_poi":
+                    matched_poi_ev = cand_ev
+                    break
+            if matched_poi_ev is None:
+                st_stem = poi_dedup_stem(outline.destination, stop.poi_name)
+                matched_poi_ev = next(
+                    (
+                        ev
+                        for ev in poi_evs
+                        if ev.title == stop.poi_name
+                        or (st_stem and poi_dedup_stem(outline.destination, ev.title) == st_stem)
+                    ),
+                    None,
+                )
+
+            clean_eids: list[str] = []
+            if matched_poi_ev is not None:
+                clean_eids.append(matched_poi_ev.evidence_id)
+                sd = matched_poi_ev.structured_data
+                stop.poi_name = matched_poi_ev.title
+                if "ticket_cost_cny" in sd:
+                    stop.ticket_cost_cny = float(sd["ticket_cost_cny"])
+                if sd.get("opening_hours"):
+                    stop.opening_hours = str(sd["opening_hours"])
+                if "closed_weekdays" in sd:
+                    stop.closed_weekdays = list(sd["closed_weekdays"] or [])
+                if not (stop.highlights or "").strip() and sd.get("highlights"):
+                    stop.highlights = str(sd["highlights"])
+
+            if st_idx == 1:
+                stop.transit_from_prev_mode = "起点出发"
+                stop.transit_from_prev_minutes = 0
+                stop.transit_cost_cny = 0.0
+            else:
+                matched_route_ev: EvidenceItem | None = None
                 for eid in stop.evidence_ids:
-                    ev_obj = evidences.get(eid)
-                    if ev_obj and ev_obj.structured_data.get("highlights"):
-                        stop.highlights = str(ev_obj.structured_data["highlights"])
+                    cand_ev = evidences.get(eid)
+                    if cand_ev and cand_ev.source_type == "amap_route":
+                        matched_route_ev = cand_ev
                         break
+                if matched_route_ev is None and prev_poi_name:
+                    matched_route_ev = next(
+                        (
+                            rev
+                            for rev in route_evs
+                            if prev_poi_name in rev.title and stop.poi_name in rev.title
+                        ),
+                        None,
+                    )
+                if matched_route_ev is not None:
+                    clean_eids.append(matched_route_ev.evidence_id)
+                    rsd = matched_route_ev.structured_data
+                    if "cost_cny" in rsd:
+                        stop.transit_cost_cny = float(rsd["cost_cny"])
+                    if "duration_minutes" in rsd and int(rsd["duration_minutes"]) > 0:
+                        stop.transit_from_prev_minutes = int(rsd["duration_minutes"])
+
+            if clean_eids:
+                stop.evidence_ids = clean_eids
+            prev_poi_name = stop.poi_name
     return itinerary, metrics
 
 
@@ -262,9 +346,13 @@ def _build_offline_fallback_itinerary(
             effective_close = min(close_m, day_close_cap)
             start_min = max(arrival_min, open_m)
 
-            remaining_pace = max(45, pace_cap - used_active_min - transit_min)
+            remaining_pace = pace_cap - used_active_min - transit_min
+            if stops_built and remaining_pace < 60:
+                continue
+            remaining_pace = max(45, remaining_pace)
             max_before_close = max(45, effective_close - start_min)
-            visit_min = min(poi.suggested_visit_minutes, remaining_pace, max_before_close)
+            default_visit = min(poi.suggested_visit_minutes, 105 if constraints.pace == "relaxed" else 135)
+            visit_min = min(default_visit, remaining_pace, max_before_close)
 
             if start_min + visit_min > effective_close:
                 continue
@@ -347,6 +435,19 @@ async def parallel_retrieve_node(state: TravelAgentState) -> dict[str, Any]:
     safe_emit({"event": "node.start", "node": "parallel_retrieve", "label": "MCP 多工具与 Agentic RAG 并行检索"})
 
     poi_tasks = []
+    queried_kw_set: set[str] = set()
+    # Always fetch user's explicit must_visit spots first so they get top priority in POI pool
+    for mv in constraints.must_visit[:6]:
+        mv_clean = mv.strip()
+        if mv_clean and mv_clean not in queried_kw_set:
+            queried_kw_set.add(mv_clean)
+            poi_tasks.append(
+                mcp_client.search_pois(
+                    city=outline.destination,
+                    keywords=mv_clean,
+                    limit=3,
+                )
+            )
     for day_out in outline.daily_outlines:
         is_monday = False
         if day_out.date_str:
@@ -355,16 +456,18 @@ async def parallel_retrieve_node(state: TravelAgentState) -> dict[str, Any]:
             except ValueError:
                 is_monday = day_out.weekday_cn == "周一"
         if day_out.candidate_pois and retry_count == 0:
-            # Query each DeepSeek-V3 landmark individually in Amap so multi-word queries don't miss iconic spots!
             for cand_poi in day_out.candidate_pois[:3]:
-                poi_tasks.append(
-                    mcp_client.search_pois(
-                        city=outline.destination,
-                        keywords=cand_poi,
-                        exclude_monday_closed=(is_monday and retry_count > 0),
-                        limit=3,
+                c_clean = cand_poi.strip()
+                if c_clean and c_clean not in queried_kw_set:
+                    queried_kw_set.add(c_clean)
+                    poi_tasks.append(
+                        mcp_client.search_pois(
+                            city=outline.destination,
+                            keywords=c_clean,
+                            exclude_monday_closed=(is_monday and retry_count > 0),
+                            limit=3,
+                        )
                     )
-                )
         else:
             poi_tasks.append(
                 mcp_client.search_pois(
@@ -468,7 +571,7 @@ async def parallel_retrieve_node(state: TravelAgentState) -> dict[str, Any]:
 
     weather_ev_id = "WEATHER-01"
     w_summary_parts = [
-        f"{f.date_str} {f.day_weather} {f.temp_min}~{f.temp_max}°C"
+        f"{f.date_str} {f.day_weather} {f.temp_min}~{f.temp_max}°C（{f.wind}）"
         for f in weather_env.data.forecasts
     ]
     evidences[weather_ev_id] = EvidenceItem(
@@ -545,7 +648,7 @@ async def parallel_retrieve_node(state: TravelAgentState) -> dict[str, Any]:
     )
     pace_cap = PACE_LIMIT_MINUTES.get(constraints.pace, 390)
     max_stops_per_day = (
-        2 if (constraints.pace == "relaxed" or "DAILY_PACE_EXCEEDED" in prev_violation_codes) else 3
+        2 if "DAILY_PACE_EXCEEDED" in prev_violation_codes else (4 if constraints.pace == "intensive" else 3)
     )
 
     used_poi_names: set[str] = set()

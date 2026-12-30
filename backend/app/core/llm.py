@@ -254,15 +254,16 @@ class LLMGateway:
 
         for attempt in range(3):
             try:
+                attempt_max_tokens = (max_tokens or 4800) if attempt == 0 else max(8192, (max_tokens or 4800))
                 client = self._build_client(
                     fast=fast,
                     streaming=True,
-                    max_tokens=max_tokens,
+                    max_tokens=attempt_max_tokens,
                     enable_thinking=enable_thinking,
                     json_mode=use_json_mode,
                 )
                 retry_hint = (
-                    "\n\n【格式修正提示】上一次输出存在 JSON 语法截断或未转义字符，请确保输出紧凑完整的单行/最小缩进合法 JSON。"
+                    "\n\n【格式修正提示】上一次输出过长被截断或存在 JSON 语法错误，请务必保持字段文字精炼（报告控制在300字以内，绝不重复段落），输出紧凑合法的 JSON。"
                     if attempt > 0
                     else ""
                 )
@@ -299,7 +300,18 @@ class LLMGateway:
                 )
                 await asyncio.sleep(1.0)
             except Exception as api_exc:
-                if use_json_mode and "response_format" in str(api_exc).lower():
+                err_name = type(api_exc).__name__
+                err_str = str(api_exc).lower()
+                if "lengthfinishreason" in err_name.lower() or "length limit" in err_str:
+                    last_err = api_exc
+                    use_json_mode = False
+                    logger.warning(
+                        "Hit max_tokens LengthFinishReasonError on attempt %d/3; retrying concisely with 8192 cap...",
+                        attempt + 1,
+                    )
+                    await asyncio.sleep(1.0)
+                    continue
+                if use_json_mode and "response_format" in err_str:
                     use_json_mode = False
                     last_err = api_exc
                     continue

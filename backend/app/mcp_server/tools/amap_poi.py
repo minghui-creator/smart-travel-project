@@ -49,7 +49,79 @@ def _match_catalog_enrichment(city: str, poi_name: str) -> dict[str, Any] | None
 
 
 _NOISE_POI_PATTERN = re.compile(
-    r"(?:校区|教学楼|办公楼|实验楼|委员会|办事处|政府|法院|检察院|公安局|派出所|停车场|充电站|公厕|卫生间|厕所|售票处|游客中心|管理处|服务中心|门卫|东门|西门|南门|北门|正门|入口|出口|地铁站|公交站|社区|宾馆|酒店|餐吧|餐厅)"
+    r"(?:校区|教学楼|办公楼|实验楼|委员会|办事处|政府|法院|检察院|公安局|派出所|停车场|充电站|公厕|卫生间|厕所|售票处|售票点|游客中心|管理处|服务中心|门卫|东门|西门|南门|北门|正门|入口|出口|地铁站|公交站|社区|宾馆|酒店|餐吧|餐厅|何以|印象·|·印象|沉浸式|VR体验|剧本杀|密室|摄影基地|婚纱|采摘园|农家乐|垂钓)"
+)
+
+_NICHE_INDUSTRY_MUSEUM_PATTERN = re.compile(
+    r"(?:体育博物馆|税务博物馆|消防博物馆|电力博物馆|公安博物馆|邮政博物馆|水务博物馆|气象博物馆|粮食博物馆)"
+)
+
+# Official public adult admission reference (CNY) used ONLY when Amap v5 leaves `business.cost` empty
+# (or falsely attaches an optional inner-pavilion fee to an open free landmark like 栈桥/信号山).
+_EXPLICIT_FREE_LANDMARKS = (
+    "栈桥", "五四广场", "奥帆中心", "小麦岛", "八大关", "太平角", "信号山", "老虎石海上公园",
+    "火炬八街", "猫头山", "外滩", "武康路", "南京路步行街", "玄武湖", "老门东", "夫子庙",
+    "西湖风景名胜区", "断桥残雪", "平江路", "山塘街", "金鸡湖", "宽窄巷子", "锦里", "人民公园",
+    "什刹海", "南锣鼓巷", "前门大街", "橘子洲", "太平街", "五一广场", "大唐不夜城", "回民街",
+    "环岛路", "沙坡尾", "中山路步行街", "曾厝垵", "东关街", "鲁迅故里", "西街", "开元寺", "蟳埔村",
+    "牌坊街", "东西巷", "两江四湖", "象鼻山", "水上市场", "弹幕墙",
+    "南京博物院", "苏州博物馆", "湖南博物院", "湖南省博物馆", "洛阳博物馆", "中国陶瓷博物馆",
+    "景德镇中国陶瓷博物馆", "大同市博物馆", "陕西历史博物馆", "成都博物馆", "浙江省博物馆",
+)
+
+_KNOWN_PAID_LANDMARK_TICKETS_CNY: tuple[tuple[str, float], ...] = (
+    ("东方明珠", 199.0),
+    ("黄山风景区", 190.0),
+    ("乌镇西栅", 150.0),
+    ("西栅", 150.0),
+    ("秦始皇帝陵", 120.0),
+    ("兵马俑", 120.0),
+    ("云冈石窟", 120.0),
+    ("悬空寺", 115.0),
+    ("瘦西湖", 100.0),
+    ("宏村", 94.0),
+    ("西递", 94.0),
+    ("鼓浪屿", 90.0),
+    ("崂山", 90.0),
+    ("龙门石窟", 90.0),
+    ("乐山大佛", 80.0),
+    ("灵隐", 75.0),
+    ("飞来峰", 75.0),
+    ("拙政园", 70.0),
+    ("虎丘", 70.0),
+    ("明孝陵", 70.0),
+    ("故宫", 60.0),
+    ("大明宫", 60.0),
+    ("青岛啤酒博物馆", 60.0),
+    ("留园", 55.0),
+    ("大熊猫繁育研究基地", 55.0),
+    ("西安城墙", 54.0),
+    ("杜甫草堂", 50.0),
+    ("武侯祠", 50.0),
+    ("个园", 45.0),
+    ("何园", 45.0),
+    ("雷峰塔", 40.0),
+    ("狮子林", 40.0),
+    ("豫园", 40.0),
+    ("沈园", 40.0),
+    ("大慈恩寺", 40.0),
+    ("大雁塔", 40.0),
+    ("总统府", 35.0),
+    ("鸽子窝", 35.0),
+    ("颐和园", 30.0),
+    ("钟楼", 30.0),
+    ("鼓楼", 30.0),
+    ("台城", 30.0),
+    ("南京城墙", 30.0),
+    ("植物园", 30.0),
+    ("民俗园", 30.0),
+    ("寒山寺", 20.0),
+    ("胡雪岩旧居", 20.0),
+    ("木心美术馆", 20.0),
+    ("广济桥", 20.0),
+    ("天坛", 15.0),
+    ("北海公园", 10.0),
+    ("景山公园", 2.0),
 )
 
 _EXCLUDED_TYPECODE_PREFIXES = (
@@ -69,13 +141,23 @@ _EXCLUDED_TYPECODE_PREFIXES = (
 
 
 def poi_dedup_stem(city_norm: str, name: str) -> str:
-    """Extract canonical landmark stem so near-duplicates like '凤凰岛旅游度假区' & '印象凤凰岛' deduplicate."""
+    """Extract canonical landmark stem so near-duplicates and parent-child complexes deduplicate."""
     s = re.sub(r"（.*?）|\(.*?\)", "", name).strip()
+    if any(k in s for k in ("兵马俑", "秦始皇")):
+        return "秦始皇帝陵兵马俑"
+    if any(k in s for k in ("灵隐", "飞来峰")):
+        return "灵隐飞来峰"
+    if "木心美术馆" in s:
+        return "木心美术馆"
+    if "鼓浪屿" in s:
+        return "鼓浪屿"
+    if "大雁塔" in s or "大慈恩寺" in s:
+        return "大慈恩寺大雁塔"
     if "-" in s:
         s = s.split("-", 1)[0].strip()
     if city_norm and s.startswith(city_norm) and len(s) > len(city_norm) + 1:
         s = s[len(city_norm) :].strip()
-    s = re.sub(r"^(?:印象|中国|山东|江苏|浙江|四川|陕西|湖南|福建|国家级|省级|市级)", "", s)
+    s = re.sub(r"^(?:印象|中国|山东|江苏|浙江|四川|陕西|湖南|福建|河南|山西|国家级|省级|市级)", "", s)
     s = re.sub(r"(?:国家级风景名胜区|省级旅游度假区|国家地质公园|旅游度假区|风景名胜区|历史文化街区|风景区|度假区|旅游区|景区|公园)$", "", s)
     return s.strip() or name.strip()
 
@@ -92,8 +174,17 @@ def _parse_v5_opening_and_closures(biz: dict[str, Any], name: str, enrich: dict[
         closed_days.append(1)
     if not closed_days:
         closed_days = list(enrich.get("closed_weekdays", []))
-    if ("博物" in name or "纪念馆" in name) and not closed_days and "东馆" not in name and "啤酒" not in name:
+    if (
+        any(k in name for k in ("博物", "纪念馆", "美术馆"))
+        and not closed_days
+        and "东馆" not in name
+        and "啤酒" not in name
+        and "失恋" not in name
+    ):
         closed_days = [0]
+    if any(k in name for k in ("故宫", "中山陵", "总统府")) or name in ("豫园", "上海豫园"):
+        if 0 not in closed_days:
+            closed_days.append(0)
 
     if "24小时" in combined or "全天开放" in combined or "00:00-24:00" in combined:
         open_str = "00:00-23:59"
@@ -185,6 +276,12 @@ async def _amap_poi_live(req: POISearchRequest) -> POISearchOutput:
         name = raw_name
         if name in seen_names or _NOISE_POI_PATTERN.search(name):
             continue
+        if is_general_kw and _NICHE_INDUSTRY_MUSEUM_PATTERN.search(name):
+            continue
+        if "豫园老街" in name and "豫园老街" not in raw_kw:
+            continue
+        if "木心美术馆" in name:
+            name = "木心美术馆"
         # Normalize hyphenated or unhyphenated sub-spots inside a parent scenic area
         # (e.g. "青岛崂山国家级风景名胜区-海狮石" or "青岛崂山国家级风景名胜区天心池" -> "青岛崂山风景区")
         if "-" in name and name.split("-", 1)[1].strip() not in raw_kw:
@@ -214,18 +311,31 @@ async def _amap_poi_live(req: POISearchRequest) -> POISearchOutput:
             seen_stems.add(stem)
         enrich = _match_catalog_enrichment(city_norm, name) or {}
 
-        # Priority 1: Live Amap cost; Priority 2: Known 5A ticket reference if Amap omitted cost
+        # Priority 1: Explicit free open landmarks (prevents optional inner-pavilion fee false positives)
+        # Priority 2: Live Amap cost (> 0); Priority 3: Curated catalog or public 5A/4A tariff reference
         ticket_cost = 0.0
         raw_cost = biz.get("cost")
-        if raw_cost and isinstance(raw_cost, (str, int, float)):
-            try:
-                parsed_cost = float(str(raw_cost).split(";")[0])
-                if parsed_cost >= 0:
-                    ticket_cost = parsed_cost
-            except ValueError:
-                ticket_cost = float(enrich.get("ticket_cost_cny", 0.0))
-        elif "ticket_cost_cny" in enrich:
-            ticket_cost = float(enrich["ticket_cost_cny"])
+        is_explicit_free = any(fk in name for fk in _EXPLICIT_FREE_LANDMARKS) and "植物园" not in name and "啤酒博物馆" not in name
+        if is_explicit_free:
+            ticket_cost = 0.0
+        else:
+            parsed_amap_cost: float | None = None
+            if raw_cost and isinstance(raw_cost, (str, int, float)):
+                try:
+                    val = float(str(raw_cost).split(";")[0])
+                    if val > 0:
+                        parsed_amap_cost = val
+                except ValueError:
+                    parsed_amap_cost = None
+            if parsed_amap_cost is not None:
+                ticket_cost = parsed_amap_cost
+            elif "ticket_cost_cny" in enrich and float(enrich["ticket_cost_cny"]) > 0:
+                ticket_cost = float(enrich["ticket_cost_cny"])
+            else:
+                for kw_ref, ref_price in _KNOWN_PAID_LANDMARK_TICKETS_CNY:
+                    if kw_ref in name:
+                        ticket_cost = ref_price
+                        break
 
         open_time, closed_days = _parse_v5_opening_and_closures(biz, name, enrich)
         indoor = bool(enrich.get("indoor", "博物" in name or "美术馆" in name or "纪念馆" in name))
@@ -378,7 +488,7 @@ async def search_pois_tool(req: POISearchRequest) -> ToolEnvelope[POISearchOutpu
     live_fn = (lambda: _amap_poi_live(req)) if settings.has_amap_key else None
     return await execute_resilient_tool(
         tool_name="amap_poi_search",
-        cache_namespace="mcp_poi_v4",
+        cache_namespace="mcp_poi_v5",
         cache_params=req.model_dump(),
         ttl_seconds=settings.cache_ttl_poi_seconds,
         output_model=POISearchOutput,

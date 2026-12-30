@@ -52,7 +52,7 @@ def build_deterministic_cited_markdown(
             lines.append(
                 f"- **{dir_cn}（{leg.mode} `{leg.train_or_flight_no}`）**："
                 f"{leg.depart_station} `{leg.depart_time}` → {leg.arrive_station} `{leg.arrive_time}` "
-                f"（历时 {leg.duration_minutes} 分钟，票价 **{leg.price_cny:.0f} 元**）{badge}"
+                f"（历时 {leg.duration_minutes} 分钟，票价 **{leg.price_cny:g} 元**）{badge}"
             )
             if leg.transfer_detail:
                 lines.append(f"  - **换乘与备选说明**：{leg.transfer_detail}")
@@ -63,9 +63,9 @@ def build_deterministic_cited_markdown(
         w_badge = _cite_badges([day.weather_evidence_id], evidences)
         active_min = validation.daily_active_minutes.get(day.day_index, 0)
         lines.append(f"### {day.theme}（{day.date_str} {day.weekday_cn}）")
+        lines.append(f"- **当日天气（{day.date_str}）**：{day.weather_summary} {w_badge}")
         lines.append(
-            f"- **当日天气**：{day.weather_summary} {w_badge} ｜ "
-            f"**游玩+交通总耗时**：`{active_min} 分钟`（{active_min/60:.1f} 小时 / 上限 {validation.pace_limit_minutes/60:.1f} 小时）"
+            f"- **游玩+交通总耗时**：`{active_min} 分钟`（{active_min/60:.1f} 小时 / 上限 {validation.pace_limit_minutes/60:.1f} 小时）"
         )
         lines.append("")
 
@@ -75,19 +75,10 @@ def build_deterministic_cited_markdown(
                 for eid in stop.evidence_ids
                 if eid in evidences and evidences[eid].source_type == "amap_route"
             ]
-            poi_key = stop.poi_name.split("（")[0][:2]
             poi_eids = [
                 eid
                 for eid in stop.evidence_ids
-                if eid in evidences
-                and (
-                    evidences[eid].source_type == "amap_poi"
-                    or (
-                        evidences[eid].source_type == "rag_kb"
-                        and poi_key
-                        and (poi_key in evidences[eid].snippet or poi_key in evidences[eid].title)
-                    )
-                )
+                if eid in evidences and evidences[eid].source_type == "amap_poi"
             ]
             if not poi_eids:
                 poi_eids = [eid for eid in stop.evidence_ids if eid not in route_eids]
@@ -99,9 +90,9 @@ def build_deterministic_cited_markdown(
                 route_cite_suffix = f" {route_cites}" if route_cites else ""
                 lines.append(
                     f"  - *交通接驳*：{stop.transit_from_prev_mode}，约 `{stop.transit_from_prev_minutes} 分钟`"
-                    f"{f'（{stop.transit_cost_cny:.0f} 元）' if stop.transit_cost_cny > 0 else '（免费步行）'}{route_cite_suffix}"
+                    f"{f'（{stop.transit_cost_cny:g} 元）' if stop.transit_cost_cny > 0 else '（免费步行）'}{route_cite_suffix}"
                 )
-            price_str = "免费" if stop.ticket_cost_cny <= 0 else f"门票 {stop.ticket_cost_cny:.0f} 元"
+            price_str = "免费开放" if stop.ticket_cost_cny <= 0 else f"门票 {stop.ticket_cost_cny:g} 元"
             lines.append(
                 f"- **`{stop.start_time} - {stop.end_time}` ｜ {stop.poi_name}**（{price_str}，建议游玩 {stop.visit_minutes} 分钟，开放时间 `{stop.opening_hours}`）{poi_cites}"
             )
@@ -211,39 +202,62 @@ async def generate_report_node(state: TravelAgentState) -> dict[str, Any]:
     }
 
     grounded_md = build_deterministic_cited_markdown(itinerary, evidences, validation)
-    narrative_draft, audit_appendix = split_narrative_and_audit_sections(itinerary, evidences, validation)
     p_tokens, c_tokens, cost_usd = 0, 0, 0.0
     first_token_ms: float | None = None
 
     if llm_gateway.is_configured:
         try:
+            # Split `# Title + > Summary blockquote` header from body so LLM streams a personalized
+            # executive highlight note without ever altering verified `[n]` citations, times, or prices!
+            first_section_pos = grounded_md.find("\n## ")
+            if first_section_pos != -1:
+                header_md = grounded_md[:first_section_pos].rstrip()
+                body_md = grounded_md[first_section_pos:]
+            else:
+                header_md = f"# {itinerary.title}"
+                body_md = "\n\n" + grounded_md
+
+            stops_overview = "；".join(
+                f"Day{d.day_index}({d.weekday_cn}): " + "→".join(s.poi_name for s in d.stops)
+                for d in itinerary.daily_plans
+            )
             sys_prompt = (
-                "你是出行规划报告生成节点。请基于下方已通过代码校验的行程正文草稿，润色输出自然清晰、排版整洁的 Markdown 行程导览。\n"
-                "严格遵守数据一致性：\n"
-                "1. 不新增草稿之外的景点名称、票价、开放时间或车次，时间轴与各项金额与草稿完全一致；\n"
-                "2. 完整保留每一处景点、天气、交通对应的引用编号角标（如 [1][2]），保持紧凑列表排版，切勿将景点拆成无角标的子标题而丢掉 [n] 角标；\n"
-                "3. 仅输出正文导览部分（无需生成末尾的预算明细表与引用溯源列表，系统会自动拼接）。"
+                "你是贴心的旅行规划向导。请根据已通过约束校验的行程概要，用 2~3 句自然简洁的话写出本次行程的路线串联亮点与季节出行提醒（80~130字）。\n"
+                "注意：不要使用 Markdown 一二级标题，不要编造具体票价或出现 [1][2] 这类方括号编号（详细数据与引用编号由下方正文精确呈现）。"
+            )
+            user_prompt = (
+                f"目的地：{itinerary.destination}（{itinerary.days}天，节奏：{itinerary.pace}，"
+                f"预估总花费 {validation.total_estimated_cost_cny:.0f}/{itinerary.budget_limit_cny:.0f} 元）\n"
+                f"分日动线：{stops_overview}"
             )
             callbacks = tracer.get_langchain_callbacks(thread_id, "generate_report")
             stream_iter, metrics = await llm_gateway.stream_markdown(
                 sys_prompt,
-                f"请润色以下已校验的行程正文草稿（保留全部 [n] 引用角标与金额时间）：\n\n{narrative_draft}",
+                user_prompt,
                 fast=True,
-                max_tokens=1400,
+                max_tokens=260,
                 callbacks=callbacks,
             )
-            chunks: list[str] = []
+            intro_chunks: list[str] = []
+            emitted_header = False
             async for delta in stream_iter:
-                chunks.append(delta)
-                safe_emit({"event": "report.delta", "delta": delta})
-            narrative_out = "".join(chunks).strip()
-            has_citations = bool(re.search(r"\[\d{1,2}\]", narrative_out))
-            if not narrative_out or not has_citations:
-                narrative_out = narrative_draft
-            if audit_appendix:
-                for i in range(0, len(audit_appendix), 120):
-                    safe_emit({"event": "report.delta", "delta": audit_appendix[i : i + 120]})
-            final_md = narrative_out + audit_appendix
+                if not emitted_header:
+                    emitted_header = True
+                    safe_emit({"event": "report.delta", "delta": header_md + "\n\n## 行前导览亮点\n\n"})
+                clean_delta = re.sub(r"\[\d{1,2}\]", "", delta)
+                intro_chunks.append(clean_delta)
+                safe_emit({"event": "report.delta", "delta": clean_delta})
+
+            intro_text = "".join(intro_chunks).strip()
+            if emitted_header and intro_text:
+                for i in range(0, len(body_md), 120):
+                    safe_emit({"event": "report.delta", "delta": body_md[i : i + 120]})
+                final_md = f"{header_md}\n\n## 行前导览亮点\n\n{intro_text}{body_md}"
+            else:
+                final_md = grounded_md
+                for i in range(0, len(final_md), 100):
+                    safe_emit({"event": "report.delta", "delta": final_md[i : i + 100]})
+
             p_tokens = metrics.prompt_tokens
             c_tokens = metrics.completion_tokens
             cost_usd = metrics.cost_usd

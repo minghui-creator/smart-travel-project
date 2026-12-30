@@ -43,6 +43,7 @@ KNOWN_CITIES = [
     "武汉", "重庆", "广州", "深圳", "大理", "丽江", "三亚", "宁波", "无锡", "扬州",
     "烟台", "威海", "济南", "淄博", "洛阳", "开封", "大同", "景德镇", "婺源", "黄山",
     "桂林", "阳朔", "延吉", "哈尔滨", "沈阳", "大连", "福州", "泉州", "珠海", "海口",
+    "绍兴", "乐山", "秦皇岛", "潮州", "乌镇",
 ]
 
 _NON_PLACE_WORDS = {
@@ -109,11 +110,13 @@ def _rule_extract_constraints(raw_query: str) -> UserConstraints:
     if m_budget:
         budget = float(m_budget.group(1))
 
-    pace = "moderate"
-    if any(k in q for k in RELAXED_KEYWORDS):
-        pace = "relaxed"
-    elif any(k in q for k in INTENSIVE_KEYWORDS):
+    pace = "relaxed"
+    if any(k in q for k in INTENSIVE_KEYWORDS):
         pace = "intensive"
+    elif any(k in q for k in RELAXED_KEYWORDS):
+        pace = "relaxed"
+    elif days >= 3 or any(k in q for k in ("深度", "全逛", "多去")):
+        pace = "moderate"
 
     travelers = "成人单人"
     if any(k in q for k in ("父母", "爸妈", "老人", "长辈")):
@@ -296,7 +299,7 @@ async def clarify_node(state: TravelAgentState) -> dict[str, Any]:
     today_wd_cn = WEEKDAY_NAMES_CN[today.weekday()]
     det_date, det_days, calendar_locked = parse_natural_date_and_days(raw_query, today=today)
 
-    cache_key = cache_manager.build_key("clarify_extract_v3", {"q": raw_query, "today": today.isoformat()})
+    cache_key = cache_manager.build_key("clarify_extract_v4", {"q": raw_query, "today": today.isoformat()})
     cached_ext = await cache_manager.get_json(cache_key)
     p_tokens, c_tokens, cost_usd = 0, 0, 0.0
 
@@ -313,7 +316,7 @@ async def clarify_node(state: TravelAgentState) -> dict[str, Any]:
                     "并判断是否存在未明确的关键项（如出发城市 origin、目的地 destination、游玩天数 days、总预算 budget_cny、偏好 preferences）。\n"
                     f"【系统精确万年历】今天是 {today.isoformat()}（{today_wd_cn}）；"
                     f"最近一个周六是 {sat.isoformat()}（周六），周日是 {sun.isoformat()}（周日），下周一为 {(sun + timedelta(days=1)).isoformat()}。\n"
-                    "注意：不要猜测或编造错误的星期日期；若原话包含'别太赶/轻松/慢游/带父母'，pace 必须设为 'relaxed'。生成最多 3 个简短追问及选项。"
+                    "注意：不要猜测或编造错误的星期日期；周末 1~2 天短途休闲/看海/逛吃默认 pace 设为 'relaxed'（除非用户明确要求紧凑/特种兵或多景点高密度打卡）；请把用户原话点名想去的全部具体景点/街区/场馆完整提取进 must_visit。生成最多 3 个简短追问及选项。"
                 )
                 callbacks = tracer.get_langchain_callbacks(thread_id, "clarify")
                 res, metrics = await llm_gateway.generate_structured(
@@ -344,6 +347,11 @@ async def clarify_node(state: TravelAgentState) -> dict[str, Any]:
                     merged.pace = "relaxed"
                 elif any(k in raw_query for k in INTENSIVE_KEYWORDS):
                     merged.pace = "intensive"
+                elif (merged.days or det_days or 2) <= 2 and len(merged.must_visit) <= 2:
+                    merged.pace = "relaxed"
+                for mv in rule_c.must_visit:
+                    if mv not in merged.must_visit:
+                        merged.must_visit.append(mv)
                 constraints = merged
                 questions = [
                     q for q in (res.questions or [])

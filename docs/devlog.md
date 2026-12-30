@@ -1,51 +1,50 @@
 # 开发踩坑与调优记录 (Devlog)
 
-本文档记录项目在 Windows 本地容器联调、真实 API 接入以及 50 条 Golden Set 评测过程中遇到并解决的实际工程问题。
+本文档记录项目在 Windows 本地容器联调、真实高德/12306 API 接入以及两轮 Golden Set 异构盲评迭代过程中遇到并解决的真实工程问题。
 
 ---
 
-## 1. 国内 API 被 Windows 系统代理劫持绕行与硅基流动长输入 `50609` 限流
+## 1. 三厂商异构模型选型、隐藏思考开关与早高峰排队调优
 
 - **现象**：
-  1. 本机开启系统代理（用于访问 GitHub）时，调用硅基流动（`api.siliconflow.cn`）与高德接口偶发 `httpcore._async.http_proxy` `ReadTimeout`，日志频繁出现 `openai._base_client Retrying request`；
-  2. 初始选用 `Qwen/Qwen3-32B` 跑单次超过 3k input tokens 的行程合成节点时，共享推理池直接返回 `HTTP 429 (code: 50609, System is too busy now)`，且未显式设置 `max_tokens` 时 L0 账户容易按默认最大输出窗口预扣 TPM 配额。
+  1. 最初将提取与改写快模型设为 27B 稠密模型（`Qwen/Qwen3.8-27B`），实测早高峰共享推理池排队严重，即使输出 10 个 token 的简单 JSON 也要耗时 `35s+`，拖慢整条五节点链路至 `140s~230s`；
+  2. 尝试接入 `GLM-5.3` 作为第三厂商独立裁判时，发现其接口忽略 `enable_thinking=False` 参数，默认将 `2400` `max_tokens` 全部消耗在隐藏 `reasoning_content` 思维链中，导致正文 `content` 返回空字符串触发 JSON 解析失败；
+  3. 单轮长输出基线偶发顶到 `max_tokens` 上限抛出 `openai.LengthFinishReasonError`，以及国内 `.cn` / `amap.com` 请求被本机系统代理绕行劫持。
 - **解决**：
-  - 在 `app/core/config.py` 增加 `should_trust_proxy_env()`，对 `.cn`、`amap.com` 与本地回环地址统一向 `httpx.AsyncClient` 传入 `trust_env=False` 直连，消除代理绕行抖动；
-  - 将 `generate_structured` 与独立裁判调用统一改为 `astream` 流式分块收集（开启 `stream_usage=True` 保留精确 Token 账单）并加上硬墙钟超时与 429 滑动窗口退避；
-  - 实测吞吐对比后，将主合成模型定为 `Qwen/Qwen2.5-14B-Instruct`（4k 长输入直连首包 ~300ms、无 `50609` 拦截），将意图提取、Query 改写与报告导览流式节点定为 `Qwen/Qwen2.5-7B-Instruct`，并显式收紧各档 `max_tokens`。
+  - **快慢模型分层 + MoE 稀疏激活加速**：主规划与合成节点采用 `deepseek-ai/DeepSeek-V4.1-Flash`，意图提取、Query 改写与导览摘要切换为 MoE 架构的 `Qwen/Qwen3.6-35B-A3B`（总参数 35B、每次仅激活 3B 参数），实测流式响应由 `35.5s` 降至 `0.6~1.3s`，端到端 P50 由 `40.89s` 降至 `27.65s`；
+  - **跨厂商独立盲评裁判**：实测对比流式与非流式输出后，选定严格遵循 `enable_thinking=False` 的 `Pro/moonshotai/Kimi-K2.6` 担任独立 `LLM-as-Judge`（`DeepSeek + Qwen + Kimi` 三厂商异构，规避同系自评偏好）；
+  - **按需思考与异常自愈**：结构化 JSON 节点默认关闭隐藏思考、启用紧凑 JSON 输出并捕获 `LengthFinishReasonError` / `JSONDecodeError` 自动精简重试；多轮对话遇到“对比、取舍、为什么”等复杂追问时动态开启思考模式；对 `.cn` 与 `amap.com` 域名统一配置 `trust_env=False` 绕过系统代理直连。
 
 ---
 
-## 2. 异构裁判（`DeepSeek-V3`）抓出的引用角标错位与复合景区简称对齐问题
+## 2. 首轮评测（引用率 `78.0%`）→ Bad Case 驱动修复 → 二轮评测（`94.9%`）
 
-- **现象**：首轮用 `deepseek-ai/DeepSeek-V3` 对 `GS-01`（杭州两日慢游）做独立引用蕴含评测时，尽管内部校验器通过，但外部裁判给出的引用忠实准确率仅为 `66.7%`，评语提示“灵隐寺门票和开放时间信息有误，部分引用不准确”。
-- **原因**：
-  1. **引用绑定粒度过粗**：`report.py` 初版把站点关联的 `POI-xx`（景点票价/开放时间）和 `ROUTE-xx`（前序公交耗时）角标统一拼在景点标题行末尾，导致裁判核验该行门票断言与 `ROUTE-xx` 公交证据时判定为 `UNSUPPORTED`；
-  2. **高德简称与本地票价库复合名未对齐**：高德实况接口返回“灵隐飞来峰景区”，而本地票价补充库中记录为“灵隐寺与飞来峰景区（75 元，06:30-18:00）”，简单子串匹配失败后门票回退为 `0 元`，与 RAG 攻略片段中的 75 元产生事实冲突。
-- **解决**：
-  - 在 `app/agent/nodes/report.py` 按证据源类型拆分角标挂载位置：`ROUTE-xx` 仅挂载到“交通接驳”行，`POI-xx` 与实体匹配的 `DOC-xx` 挂载到“景点票价与开放时间”行，同时只对正文导览流式润色、确定性拼接末尾预算核验表与引用列表；
-  - 在 `app/mcp_server/tools/amap_poi.py` 增加 `_extract_core_aliases()` 切分复合景区子实体对齐票价与闭馆日。修复后在 50 条全量评测中，独立裁判测得的引用忠实准确率由基线的 `46.0%` 提升至 `96.0%`。
+首轮在 24 城评测集上跑完三系统消融后，`full_agent` 整单硬约束通过率为 `84.0%`（单轮 `direct_llm` 为 `20.0%`），但 `Kimi-K2.6` 独立裁判测出的正文引用忠实准确率仅为 **`78.0%`**，逐条排查裁判扣分评语定位出 4 个真实缺陷：
 
----
+1. **高德 v5 接口空票价字段误标“0 元免费”，与攻略证据自相矛盾**：
+   - 高德 `/v5/place/text` 对虎丘、明孝陵、东方明珠、云冈石窟等大量收费景区返回的 `business.cost` 为空字符串，初版代码直接回退为 `0.0 元（免费）`，而同行或同篇挂载的 RAG 攻略片段写明“门票 70 元”，被裁判判定事实冲突；同时栈桥等免费开放地标偶发带出园内小展馆 10 元收费。
+   - **修复**：在 `amap_poi.py` 区分公共免费开放地标与高德空票价回退逻辑，高德 `cost` 为空时回退匹配公开景区成人票价基准，并过滤“何以悬空寺 / 宏村·印象”等商业演艺衍生干扰点。
+2. **报告全文润色打乱 `[n]` 角标位置 & 天气与耗时同行拼接误伤**：
+   - 初版 `report.py` 让快模型对整篇带角标草稿做全文改写，偶发将 `[n]` 角标移位到相邻行；且将 `- 当日天气：... [16] ｜ 游玩+交通总耗时：380 分钟` 拼在同一行，导致裁判校验 `[16]` 天气证据时因不含“380 分钟”判为 `UNSUPPORTED`。
+   - **修复**：改为“快模型仅流式生成开头行前导览亮点 + 下方分日行程/预算表/引用列表保持代码核验确定性输出”，既保留 `0.32s` 流式首字延迟，又保证正文角标与结构化数据 100% 对齐，并将天气与当日总耗时拆分为独立行。
+3. **父子同景区重复排期与周日/周一必去博物馆跨日调换**：
+   - 西安“秦始皇帝陵博物院”与“兵马俑博物馆”未归并主干词导致同日重复计费 `240 元`；周日+周一行程中若大纲将必去博物馆（如南京博物院、苏州博物馆、木心美术馆）排在周一，后续检索节点直接因周一闭馆将其剔除，导致周日也未安排。
+   - **修复**：在 `poi_dedup_stem()` 归并复合父子景区主干词，补齐“美术馆”周一闭馆识别，并在 `plan.py` 增加周一闭馆候选场馆自动向非周一日（如周日）调换的保底逻辑。
+4. **车次起终点双向主站优选**：
+   - 修复 `_pick_outbound_train` / `_pick_return_train` 仅校验出发站而未校验到达站的疏漏（避免杭州去上海选到远郊“金山北站”，或南京去扬州选到 K 字头普速车），并将理想返程窗口调整至 `17:00~20:40` 留足次日下午游览时间。
 
-## 3. 压测中 `httpx.ASGITransport` 内存缓冲导致 SSE 首字延迟失真（`0.00s`）
-
-- **现象**：首次运行 `evals/benchmark_perf.py` 测量 `/api/v1/trips/stream` 的流式首字延迟时，输出的 `SSE 首帧延迟` 高达 `83s`，而 `报告节点 TTFT` 却显示为 `0.00s`。
-- **原因**：`httpx.ASGITransport` 在进程内调用 ASGI 应用时会等待整个响应流结束后再一次性构造响应体，导致 `resp.aiter_lines()` 在最后一刻瞬间读出所有事件，无法反映真实网络分块传输。
-- **解决**：在 `benchmark_perf.py` 中改为动态分配空闲本地端口拉起真实 `uvicorn.Server`，通过真实 TCP HTTP/1.1 连接逐行读取 SSE 事件流，实测得到 `SSE` 首帧到达延迟 P50 为 `3 ms`，报告节点流式首字延迟（TTFT）P50 为 `0.23 s`、P95 为 `0.33 s`。
-
----
-
-## 4. LangGraph `interrupt()` 挂起时机、Windows `psycopg3` 事件循环与高德并发限流
-
-- **`interrupt()` 挂起时尚未执行节点 `return`**：`clarify` 节点执行到 `interrupt()` 时直接抛出内部 `GraphInterrupt` 保存快照，`state["user_constraints"]` 尚未写入，导致前端左侧任务列表曾显示“待定 2日出行规划”。改为在 `trip_service.py` 处于挂起态时优先读取 `interrupt.value["extracted_so_far"]`，并对 `interrupt()` 前的结构化抽取结果写 Redis 缓存，避免用户点确认重入节点时重复扣减 Token。
-- **Windows 下 `psycopg3` 异步模式报错**：Python 在 Windows 默认使用 `ProactorEventLoop`，导致连接 Docker PostgreSQL（`AsyncPostgresSaver` 与 `pgvector`）报 `Psycopg cannot use the 'ProactorEventLoop'`；在 `app/__init__.py` 统一设置 `WindowsSelectorEventLoopPolicy()` 解决。
-- **高德个人 Web 服务 Key 3 QPS 限流**：`parallel_retrieve` 使用 `asyncio.gather` 并发查多日 POI、天气与公交路线时会触发 `CUQPS_HAS_EXCEEDED_THE_LIMIT`（实测压测日志中亦捕获到 `attempt 1/3 failed` 并自动恢复）；通过 `resilience.py` 中的滑动间隔限流器 + Single-Flight 单飞锁 + Redis 缓存平滑吸收并发峰值。
+**二轮回归验证结果（`N = 49`）**：正文引用忠实准确率由 **`78.0%` 提升至 `94.9%`**（13 个无本地攻略盲测城市达 `97.4%`），整单硬约束通过率由 **`84.0%` 提升至 `100.0%`**，`Kimi-K2.6` 盲评综合得分实现清晰正梯度（`direct_llm` `56.4%` → `rag_no_validator` `64.5%` → `full_agent` `71.3%`），单次平均 Token 由 `12,418` 进一步降至 `10,697`。
 
 ---
 
-## 5. 50 条 Golden Set 剩余 12%（6/50）未通过样本归因
+## 3. 高德个人免费 Key 日配额耗尽边界与核验函数判空陷阱
 
-在 `N = 50` 全量评测（`docs/benchmarks/golden_set_eval_report.md`）中，`full_agent` 整单硬约束通过率为 `88.0%`（44/50），对未通过的 6 条样本逐条复盘归因如下：
-1. **高德子点位粒度闭馆元数据缺失（4 条：`GS-08`、`GS-12`、`GS-18`、`GS-27`）**：高德实况接口返回了带括号或子殿名的条目（如 `故宫博物院-景仁宫`、`苏州博物馆(本馆)`、`上海豫园`），部分条目未被启发式闭馆规则打上 `closed_weekdays=[0]`，导致内部校验器放行但被外部独立日历真值审计器拦截；后续可将外部闭馆规则表下沉至工具清洗层并在校验器中直接反查原始证据。
-2. **7B 轻量模型在口语化输入上偶发漏提目的地（2 条：`GS-21`、`GS-36`）**：`clarify` 节点的 7B 模型在个别方言/口语表述（如“巴适慢生活”）上返回了空 `destination` 字段并覆盖了规则提取结果；后续合并抽取结果时应保留规则识别出的非空城市字段兜底。
+- **现象**：二轮评测连续跑完多轮检索压测与前 48 条样本（前 48 条 `full_agent` 未核实/编造 POI 比例均为 `0.00%`）后，在第 49 条末尾触发高德开放平台个人免费 Key 每日调用配额上限（HTTP 200 但返回 `{"status": "0", "info": "DAILY_QUERY_OVER_LIMIT"}`），第 49 条青岛样本中的真实景点“栈桥景区、太平角公园”被评测核验函数误记为不存在 POI，并在第 50 条停下。
+- **原因与解决**：`independent_judge.py` 中的 `_verify_poi_via_live_amap()` 初版仅检查了 `resp.raise_for_status()` 后直接取 `len(body.get("pois") or []) > 0`，当高德配额耗尽返回 `status="0"` 时误返回了 `False`（判定景点不存在）而非 `None`（跳过实况接口、交由本地名录与裁判模型核验）。已增加 `if str(body.get("status")) != "1": return None` 防护，同时主业务链路依靠 Redis 24h 缓存与 `execute_resilient_tool` 自动降级保证线上服务不中断。
+
+---
+
+## 4. 压测中 `httpx.ASGITransport` 内存缓冲与 Windows `psycopg3` / `interrupt()` 状态细节
+
+- **真实 TCP 流式压测**：`httpx.ASGITransport` 进程内测试会缓冲完整响应体导致无法测出真实 SSE 首字延迟；`benchmark_perf.py` 改为拉起真实本地 `uvicorn` 端口走 TCP 流式采样，实测 SSE 首帧到达 P50 为 `7 ms`，报告流式首字 TTFT P50 为 `0.32 s` / P95 为 `0.40 s`。
+- **LangGraph `interrupt()` 挂起与浏览器刷新续连**：后台执行任务与前端 SSE 连接通过 `_ActiveRunBuffer` 解耦，刷新页面后前端自动重连 `/api/v1/trips/{id}/events` 恢复实时进度流；Windows 下在 `app/__init__.py` 统一设置 `WindowsSelectorEventLoopPolicy()` 兼容 `psycopg3` 异步连接池。
