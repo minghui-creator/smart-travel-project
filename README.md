@@ -77,7 +77,7 @@ cp .env.example .env
 ```
 
 编辑 `.env` 填入：
-- `LLM_API_KEY`：默认兼容硅基流动（`https://api.siliconflow.cn/v1`），单个 Key 可同时驱动 `Qwen/Qwen2.5-14B-Instruct`（主模型）、`Qwen/Qwen2.5-7B-Instruct`（快模型）、`BAAI/bge-m3` 与 `BAAI/bge-reranker-v2-m3`（也可替换为 DeepSeek 或通义千问兼容接口）；
+- `LLM_API_KEY`：默认兼容硅基流动（`https://api.siliconflow.cn/v1`），单个 Key 可同时驱动三厂商异构模型组合：`deepseek-ai/DeepSeek-V4.1-Flash`（主规划模型）、`Qwen/Qwen3.6-35B-A3B`（MoE 激活 3B 提取/改写快模型）、`Pro/moonshotai/Kimi-K2.6`（独立评测裁判），以及 `BAAI/bge-m3` 与 `BAAI/bge-reranker-v2-m3`；
 - `AMAP_API_KEY`：高德开放平台 **Web服务** Key（未配置时自动降级为内置 10 城离线数据集）。
 
 ### 2. 启动基础设施与服务
@@ -115,8 +115,8 @@ cd backend
 uv run pytest -v
 
 # 2. 运行 50 条 Golden Set 多基线消融评测（需配置真实 LLM_API_KEY）
-#    对比 direct_llm vs rag_no_validator vs full_agent，并使用异构模型担任独立 LLM-as-Judge
-uv run python -m evals.run_eval --require-prod-infra --judge-model deepseek-ai/DeepSeek-V3
+#    对比 direct_llm vs rag_no_validator vs full_agent，默认采用第三厂商 Pro/moonshotai/Kimi-K2.6 担任独立 LLM-as-Judge
+uv run python -m evals.run_eval --require-prod-infra --reset-checkpoint --judge-model Pro/moonshotai/Kimi-K2.6
 
 # 3. 运行串并行检索缓存耗时、SSE 首字延迟 (TTFT) 与 Token 消耗对比压测
 uv run python -m evals.benchmark_perf --limit 10
@@ -126,19 +126,21 @@ uv run python -m evals.benchmark_perf --limit 10
 
 ### 实测基准摘要（`PostgreSQL+pgvector` + `Redis` + 高德实况 API）
 
-- **50 条 Golden Set 多基线消融**（生成模型 `Qwen2.5-14B/7B-Instruct`，独立裁判 `deepseek-ai/DeepSeek-V3`）：
-  - **整单硬约束通过率**：`direct_llm` `24.0%` → `rag_no_validator` `26.0%` → **`full_agent` `88.0%`**（原子约束满足率 `98.7%`）；
-  - **正文引用忠实准确率**：`direct_llm` `0.0%` → `rag_no_validator` `46.0%` → **`full_agent` `96.0%`**，高德实况核验未核实/不存在 POI 比例 `0.00%`。
+- **50 条 Golden Set 多基线消融**（生成模型 `Qwen2.5-14B/7B-Instruct`，异构独立裁判 `deepseek-ai/DeepSeek-V3`）：
+  - **整单硬约束通过率**：`direct_llm` `32.0%` → `rag_no_validator` `28.0%` → **`full_agent` `98.0%`（49/50，唯一失败样本为预算类）**（原子约束满足率 `99.9%`）；
+  - **正文引用忠实准确率**：`direct_llm` `0.0%` → `rag_no_validator` `41.4%` → **`full_agent` `96.3%`**，高德实况核验未核实/不存在 POI 比例 `0.00%`；
+  - 端到端 P50/P95：`direct_llm` `29.52s / 46.55s`，`full_agent` `92.19s / 208.61s`（用更高延迟换硬约束与可溯源）。
 - **检索并发、SSE 首字延迟与 Token 消耗**（`N = 10`，真实本地 `uvicorn` TCP 流式采样）：
-  - **检索 I/O 耗时 (P50 / P95)**：串行无缓存 `5738 ms / 6978 ms` → `asyncio.gather` 并行冷缓存 `4152 ms / 6526 ms` → **Redis 热缓存命中 `19 ms / 22 ms`**；
-  - **流式首包与报告 TTFT**：SSE 首帧到达 P50 `3 ms`，报告节点流式首字延迟（TTFT）**P50 `0.23 s` / P95 `0.33 s`**；
-  - **Token 消耗对比**：6 工具多轮原始 JSON ReAct 基线平均 `26,374` tokens/次 → 五节点快慢模型分层 + 证据摘要裁剪平均 **`10,127` tokens/次（降幅 `61.6%`）**。
+  - **检索 I/O 耗时 (P50 / P95)**：串行无缓存 `6507 ms / 11919 ms` → `asyncio.gather` 并行冷缓存 `4121 ms / 131843 ms`（P95 受单次上游工具长尾/重试影响）→ **Redis 热缓存命中 `19 ms / 21 ms`**；
+  - **流式首包与报告 TTFT**：SSE 首帧到达 P50 `8 ms`，报告节点流式首字延迟（TTFT）**P50 `0.30 s` / P95 `0.34 s`**；
+  - **Token 消耗对比**：6 工具多轮原始 JSON ReAct 基线平均 `28,910` tokens/次 → 五节点快慢模型分层 + 证据摘要裁剪平均 **`12,470` tokens/次（降幅 `56.87%`）**。
 
 ---
 
 ## 当前已知局限与后续计划 (Known Limitations)
 
 1. **景区实时预约余票**：高德基础 POI 接口不提供热门场馆（如故宫、南京博物院、苏州博物馆本馆）的实时分时余票状态，目前通过本地攻略库给出提前预约天数与放票时间提醒。
-2. **城际交通动态票价**：跨城交通当前按高铁/动车二等座固定公布票价测算，暂未接入民航机票随日期浮动折扣的实时查询接口。
+2. **城际交通数据来源**：车次/票价通过 12306 公开查询接口获取（非官方开放平台 API，存在限流与反爬风险），失败时自动降级本地时刻表与高德接驳估算；暂未接入民航实时票价。
 3. **节假日住宿溢价**：预算分配默认参考城市日常周末舒适型酒店中位数，遇到五一、国庆等长假大幅溢价时，需用户在第二处 `interrupt()` 大纲编辑界面手动上调预算上限。
 4. **运行环境边界**：在线更新 `.env` 的 `/api/v1/config/runtime` 接口仅限本地 `APP_ENV=development` 调试开启，生产部署请通过环境变量注入密钥并将 `APP_ENV` 设为 `production`。
+5. **评测口径与稳定性**：50 条 Golden Set 参与过本轮迭代调优（非独立盲测集），线上未见问题的通过率会低于报告值；冷缓存并行检索 P95 受单次上游工具长尾/重试影响较大（`N=10` 样本量较小），热缓存更稳定；`full_agent` 端到端延迟明显高于单轮基线，本项目的取舍是以延迟换硬约束与可溯源。

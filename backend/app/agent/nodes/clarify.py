@@ -75,7 +75,7 @@ def _rule_extract_constraints(raw_query: str) -> UserConstraints:
         if cand_o:
             origin = cand_o
 
-    # 2. Explicit destination patterns: "去莱阳玩" / "到乌镇旅游" / "前往大理"
+    # 2. Explicit destination patterns: "去威海玩" / "到乌镇旅游" / "前往大理"
     for pat in (
         r"(?:想去|去|到|前往|飞往|坐高铁去|坐车去)\s*([\u4e00-\u9fff]{2,7}?)(?:玩|旅游|旅行|度假|散心|逛|待|呆|转转|看看|两天|三天|一日|一天|[，,。；\s]|$)",
         r"([\u4e00-\u9fff]{2,6}?)(?:周末|两日|二日|三日|一日|两天|三天)(?:游|慢游|穷游|休闲游|深度游)",

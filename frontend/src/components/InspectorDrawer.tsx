@@ -7,6 +7,7 @@ import {
   History,
   Play,
   ShieldCheck,
+  X,
 } from 'lucide-react';
 import {
   CheckpointItem,
@@ -25,6 +26,7 @@ interface Props {
   checkpoints: CheckpointItem[];
   onReplayCheckpoint: (checkpointId: string) => void;
   isStreaming: boolean;
+  onClose?: () => void;
 }
 
 const SOURCE_LABELS: Record<string, { label: string; cls: string }> = {
@@ -53,6 +55,7 @@ export const InspectorDrawer: React.FC<Props> = ({
   checkpoints,
   onReplayCheckpoint,
   isStreaming,
+  onClose,
 }) => {
   const sortedEvidences = [...evidences].sort((a, b) => a.citation_index - b.citation_index);
 
@@ -66,44 +69,56 @@ export const InspectorDrawer: React.FC<Props> = ({
   }, [activeTab, highlightedCitation]);
 
   return (
-    <aside className="w-96 bg-white border-l border-slate-200 flex flex-col h-full shrink-0">
-      <div className="grid grid-cols-3 border-b border-slate-200 bg-slate-50 p-1 gap-1">
-        <button
-          type="button"
-          onClick={() => setActiveTab('validation')}
-          className={`flex items-center justify-center gap-1.5 py-2 text-xs font-semibold rounded-lg transition ${
-            activeTab === 'validation'
-              ? 'bg-white text-teal-700 shadow-sm'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <ShieldCheck className="w-3.5 h-3.5" />
-          约束校验
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('citations')}
-          className={`flex items-center justify-center gap-1.5 py-2 text-xs font-semibold rounded-lg transition ${
-            activeTab === 'citations'
-              ? 'bg-white text-teal-700 shadow-sm'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <BookOpenCheck className="w-3.5 h-3.5" />
-          引用溯源 ({sortedEvidences.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('checkpoints')}
-          className={`flex items-center justify-center gap-1.5 py-2 text-xs font-semibold rounded-lg transition ${
-            activeTab === 'checkpoints'
-              ? 'bg-white text-teal-700 shadow-sm'
-              : 'text-slate-600 hover:text-slate-900'
-          }`}
-        >
-          <History className="w-3.5 h-3.5" />
-          断点回放
-        </button>
+    <aside className="w-80 xl:w-96 max-w-[92vw] bg-white border-l border-slate-200 flex flex-col h-full shrink-0">
+      <div className="flex items-center border-b border-slate-200 bg-slate-50 p-1 gap-1">
+        <div className="grid grid-cols-3 flex-1 min-w-0 gap-1">
+          <button
+            type="button"
+            onClick={() => setActiveTab('validation')}
+            className={`flex items-center justify-center gap-1 py-2 px-1 text-xs font-semibold rounded-lg transition truncate ${
+              activeTab === 'validation'
+                ? 'bg-white text-teal-700 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">约束校验</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('citations')}
+            className={`flex items-center justify-center gap-1 py-2 px-1 text-xs font-semibold rounded-lg transition truncate ${
+              activeTab === 'citations'
+                ? 'bg-white text-teal-700 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <BookOpenCheck className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">溯源 ({sortedEvidences.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('checkpoints')}
+            className={`flex items-center justify-center gap-1 py-2 px-1 text-xs font-semibold rounded-lg transition truncate ${
+              activeTab === 'checkpoints'
+                ? 'bg-white text-teal-700 shadow-sm'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <History className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">断点回放</span>
+          </button>
+        </div>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition shrink-0"
+            title="收起侧栏"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-4">

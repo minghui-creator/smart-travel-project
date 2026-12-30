@@ -25,11 +25,12 @@ class Settings(BaseSettings):
     api_host: str = "0.0.0.0"
     api_port: int = 8000
 
-    # LLM settings (OpenAI-compatible endpoint)
+    # LLM settings (OpenAI-compatible endpoint: DeepSeek primary + Qwen fast + GLM judge)
     llm_api_key: str = ""
     llm_base_url: str = "https://api.siliconflow.cn/v1"
-    llm_model: str = "deepseek-ai/DeepSeek-V3"
-    llm_fast_model: str = "Qwen/Qwen2.5-14B-Instruct"
+    llm_model: str = "deepseek-ai/DeepSeek-V4.1-Flash"
+    llm_fast_model: str = "Qwen/Qwen3.6-35B-A3B"
+    eval_judge_model: str = "Pro/moonshotai/Kimi-K2.6"
     llm_temperature: float = 0.2
     llm_timeout_seconds: float = 120.0
 

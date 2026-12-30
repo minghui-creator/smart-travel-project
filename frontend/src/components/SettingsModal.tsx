@@ -15,7 +15,7 @@ export const SettingsModal: React.FC<Props> = ({ health, onClose, onUpdated }) =
     health?.components.llm.base_url || 'https://api.siliconflow.cn/v1',
   );
   const [llmModel, setLlmModel] = useState(
-    health?.components.llm.model || 'Qwen/Qwen3-32B',
+    health?.components.llm.model || 'deepseek-ai/DeepSeek-V4.1-Flash',
   );
   const [amapKey, setAmapKey] = useState('');
   const [saving, setSaving] = useState(false);

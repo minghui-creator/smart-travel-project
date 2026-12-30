@@ -1,9 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Compass,
   FlaskConical,
   Loader2,
   MapPin,
+  PanelLeft,
+  PanelRight,
   Play,
   PlusCircle,
   Send,
@@ -86,6 +89,34 @@ export const App: React.FC = () => {
   );
   const [highlightedCitation, setHighlightedCitation] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1440,
+  );
+  const [showLeftSidebar, setShowLeftSidebar] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
+  );
+  const [showRightDrawer, setShowRightDrawer] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1360 : true,
+  );
+
+  const isOverlayLeft = viewportWidth < 1024;
+  const isOverlayRight = viewportWidth < 1280;
+
+  useEffect(() => {
+    const onResize = () => {
+      const w = window.innerWidth;
+      setViewportWidth((prevW) => {
+        if (prevW >= 1024 && w < 1024) setShowLeftSidebar(false);
+        if (prevW < 1024 && w >= 1024) setShowLeftSidebar(true);
+        if (prevW >= 1280 && w < 1280) setShowRightDrawer(false);
+        if (prevW < 1360 && w >= 1360) setShowRightDrawer(true);
+        return w;
+      });
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const scrollBottomRef = useRef<HTMLDivElement | null>(null);
 
@@ -374,6 +405,9 @@ export const App: React.FC = () => {
 
   const handleSelectSession = async (tid: string) => {
     if (isStreaming) return;
+    if (isOverlayLeft) {
+      setShowLeftSidebar(false);
+    }
     setView('studio');
     setThreadId(tid);
     sessionStorage.setItem(ACTIVE_THREAD_STORAGE_KEY, tid);
@@ -422,47 +456,40 @@ export const App: React.FC = () => {
   const handleCitationClick = (num: number) => {
     setInspectorTab('citations');
     setHighlightedCitation(num);
+    setShowRightDrawer(true);
   };
 
   return (
     <div className="h-screen flex flex-col bg-slate-50 overflow-hidden">
-      <header className="h-14 bg-white border-b border-slate-200 px-5 flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-teal-600 flex items-center justify-center text-white shadow-sm">
+      <header className="min-h-[3.5rem] bg-white border-b border-slate-200 px-3 sm:px-5 py-1.5 flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          {view === 'studio' && (
+            <button
+              type="button"
+              onClick={() => setShowLeftSidebar((v) => !v)}
+              className={`p-1.5 rounded-lg border transition shrink-0 ${
+                showLeftSidebar
+                  ? 'bg-slate-100 border-slate-200 text-slate-800'
+                  : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-100'
+              }`}
+              title={showLeftSidebar ? '收起历史行程栏' : '展开历史行程栏'}
+            >
+              <PanelLeft className="w-4 h-4" />
+            </button>
+          )}
+          <div className="w-8 h-8 rounded-lg bg-teal-600 flex items-center justify-center text-white shadow-sm shrink-0">
             <Compass className="w-4 h-4" />
           </div>
-          <h1 className="text-sm font-bold text-slate-900 tracking-tight">
+          <h1 className="text-sm font-bold text-slate-900 tracking-tight truncate">
             智能出行规划 Agent 平台
           </h1>
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="bg-slate-100 p-1 rounded-lg flex items-center gap-1 mr-2">
-            <button
-              type="button"
-              onClick={() => setView('studio')}
-              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition ${
-                view === 'studio' ? 'bg-white text-teal-700 shadow-sm' : 'text-slate-600'
-              }`}
-            >
-              行程规划
-            </button>
-            <button
-              type="button"
-              onClick={() => setView('lab')}
-              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-md text-xs font-semibold transition ${
-                view === 'lab' ? 'bg-white text-purple-700 shadow-sm' : 'text-slate-600'
-              }`}
-            >
-              <FlaskConical className="w-3.5 h-3.5" />
-              检索与工具调试
-            </button>
-          </div>
-
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {health && (
-            <div className="hidden md:flex items-center gap-1.5 text-[11px] mr-2">
+            <div className="hidden xl:flex items-center gap-1.5 text-[11px] mr-1">
               <span
-                className={`px-2 py-0.5 rounded-full font-medium ${
+                className={`px-2 py-0.5 rounded-full font-medium whitespace-nowrap ${
                   health.components.llm.configured
                     ? 'bg-emerald-100 text-emerald-800'
                     : 'bg-slate-200 text-slate-700'
@@ -471,7 +498,7 @@ export const App: React.FC = () => {
                 模型: {health.components.llm.configured ? '在线' : '离线'}
               </span>
               <span
-                className={`px-2 py-0.5 rounded-full font-medium ${
+                className={`px-2 py-0.5 rounded-full font-medium whitespace-nowrap ${
                   health.components.amap_mcp.configured
                     ? 'bg-emerald-100 text-emerald-800'
                     : 'bg-sky-100 text-sky-800'
@@ -482,14 +509,54 @@ export const App: React.FC = () => {
             </div>
           )}
 
+          {view === 'lab' ? (
+            <button
+              type="button"
+              onClick={() => setView('studio')}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-700 bg-teal-50 hover:bg-teal-100 px-3 py-1.5 rounded-lg border border-teal-200 transition"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              返回行程规划
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setView('lab')}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-200 transition"
+              title="打开 RAG 知识库与 MCP 工具独立调试面板"
+            >
+              <FlaskConical className="w-3.5 h-3.5 text-purple-600 shrink-0" />
+              <span className="hidden md:inline">检索与工具调试</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setShowSettings(true)}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 px-2.5 sm:px-3 py-1.5 rounded-lg border border-slate-200 transition"
+            title="API 密钥与服务状态"
           >
-            <Settings className="w-3.5 h-3.5" />
-            API 设置
+            <Settings className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden sm:inline">API 设置</span>
           </button>
+
+          {view === 'studio' && (
+            <button
+              type="button"
+              onClick={() => setShowRightDrawer((v) => !v)}
+              className={`inline-flex items-center gap-1.5 text-xs font-medium px-2.5 sm:px-3 py-1.5 rounded-lg border transition ${
+                showRightDrawer
+                  ? 'bg-teal-50 border-teal-200 text-teal-800'
+                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+              }`}
+              title={showRightDrawer ? '收起校验与引用溯源栏' : '展开校验与引用溯源栏'}
+            >
+              <PanelRight className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">
+                校验与溯源{evidences.length > 0 ? ` (${evidences.length})` : ''}
+              </span>
+            </button>
+          )}
         </div>
       </header>
 
@@ -498,9 +565,25 @@ export const App: React.FC = () => {
           <RagMcpLab />
         </div>
       ) : (
-        <div className="flex-1 flex overflow-hidden">
-          {/* Left Sidebar: Clean 2-line session cards */}
-          <aside className="w-64 bg-white border-r border-slate-200 flex flex-col shrink-0">
+        <div className="relative flex-1 flex overflow-hidden min-w-0">
+          {/* Backdrop for narrow/zoomed overlay sidebars */}
+          {((showLeftSidebar && isOverlayLeft) || (showRightDrawer && isOverlayRight)) && (
+            <div
+              className="fixed inset-0 top-14 bg-slate-900/25 z-20"
+              onClick={() => {
+                if (isOverlayLeft) setShowLeftSidebar(false);
+                if (isOverlayRight) setShowRightDrawer(false);
+              }}
+            />
+          )}
+
+          {/* Left Sidebar: Collapsible & overlay-safe on zoomed/narrow screens */}
+          {showLeftSidebar && (
+            <aside
+              className={`w-64 max-w-[82vw] bg-white border-r border-slate-200 flex flex-col shrink-0 ${
+                isOverlayLeft ? 'absolute left-0 top-0 bottom-0 z-30 shadow-xl' : ''
+              }`}
+            >
             <div className="p-3 border-b border-slate-100">
               <button
                 type="button"
@@ -581,11 +664,12 @@ export const App: React.FC = () => {
               })}
             </div>
           </aside>
+          )}
 
           {/* Center Main Area: Centered New-Chat Hero OR Continuous Thread + Bottom Input */}
-          <main className="flex-1 flex flex-col overflow-hidden">
+          <main className="flex-1 min-w-0 flex flex-col overflow-hidden">
             {!hasActiveConversation ? (
-              <div className="flex-1 flex flex-col items-center justify-center p-6">
+              <div className="flex-1 overflow-y-auto flex flex-col items-center justify-center p-4 sm:p-6">
                 <div className="max-w-2xl w-full space-y-5">
                   <div className="text-center space-y-1.5">
                     <h2 className="text-xl font-bold text-slate-900">想去哪里走走？</h2>
@@ -595,28 +679,28 @@ export const App: React.FC = () => {
                   </div>
 
                   <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
-                    <div className="flex gap-2">
+                    <div className="flex flex-col sm:flex-row gap-2">
                       <input
                         type="text"
                         value={newQueryInput}
                         onChange={(e) => setNewQueryInput(e.target.value)}
                         onKeyDown={(e) => e.key === 'Enter' && handleStartNewTrip()}
-                        placeholder="例如：周末周一周二去青岛玩，目前在山西太谷，预算3000，想吃海鲜爬崂山"
-                        className="flex-1 text-sm px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-teal-500"
+                        placeholder="例如：周末从上海坐高铁去杭州玩两天，别太赶，预算 1200"
+                        className="flex-1 min-w-0 text-sm px-3.5 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-teal-500"
                         autoFocus
                       />
                       <button
                         type="button"
                         disabled={!newQueryInput.trim() || isStreaming}
                         onClick={() => handleStartNewTrip()}
-                        className="inline-flex items-center gap-1.5 bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white text-xs font-semibold px-5 py-2.5 rounded-xl shadow-sm transition"
+                        className="inline-flex items-center justify-center gap-1.5 bg-teal-600 hover:bg-teal-700 disabled:opacity-50 text-white text-xs font-semibold px-5 py-2.5 rounded-xl shadow-sm transition shrink-0"
                       >
                         <Send className="w-3.5 h-3.5" />
                         开始规划
                       </button>
                     </div>
 
-                    <div className="mt-3 flex items-center justify-between gap-2">
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[11px] text-slate-400 flex items-center gap-1">
                         <Sparkles className="w-3 h-3 text-teal-600" />
                         试试这些例子：
@@ -651,8 +735,8 @@ export const App: React.FC = () => {
             ) : (
               <>
                 {/* Scrollable Conversation Timeline */}
-                <div className="flex-1 overflow-y-auto px-6 py-5">
-                  <div className="max-w-4xl mx-auto space-y-5">
+                <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-5 min-w-0">
+                  <div className="max-w-4xl mx-auto space-y-5 min-w-0">
                     {chatMessages.map((msg, idx) => {
                       if (msg.role === 'user') {
                         return (
@@ -683,7 +767,10 @@ export const App: React.FC = () => {
                             <CitedMarkdownReport
                               markdown={msg.content}
                               onSelectCitation={handleCitationClick}
-                              onOpenCitationsTab={() => setInspectorTab('citations')}
+                              onOpenCitationsTab={() => {
+                                setInspectorTab('citations');
+                                setShowRightDrawer(true);
+                              }}
                             />
                           </div>
                         );
@@ -757,7 +844,10 @@ export const App: React.FC = () => {
                       <CitedMarkdownReport
                         markdown={streamingReportMd}
                         onSelectCitation={handleCitationClick}
-                        onOpenCitationsTab={() => setInspectorTab('citations')}
+                        onOpenCitationsTab={() => {
+                          setInspectorTab('citations');
+                          setShowRightDrawer(true);
+                        }}
                       />
                     )}
 
@@ -782,8 +872,8 @@ export const App: React.FC = () => {
                 </div>
 
                 {/* Bottom-Docked Continuous Chat Bar */}
-                <div className="bg-white border-t border-slate-200 px-6 py-3.5 shrink-0">
-                  <div className="max-w-4xl mx-auto flex items-center gap-2.5">
+                <div className="bg-white border-t border-slate-200 px-3 sm:px-6 py-3.5 shrink-0">
+                  <div className="max-w-4xl mx-auto flex items-center gap-2 sm:gap-2.5 min-w-0">
                     <input
                       type="text"
                       value={followUpInput}
@@ -795,9 +885,9 @@ export const App: React.FC = () => {
                           ? '请先在上方卡片确认信息或大纲后继续...'
                           : isStreaming
                             ? '正在生成回复...'
-                            : '继续追问（如：还有其他推荐地点吗？吃海鲜去哪？），或直接说想怎么修改行程...'
+                            : '继续追问（如：还有其他推荐地点吗？怎么选更顺路？），或直接说想怎么修改行程...'
                       }
-                      className="flex-1 text-sm px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-teal-500 disabled:opacity-60"
+                      className="flex-1 min-w-0 text-sm px-3.5 sm:px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-teal-500 disabled:opacity-60"
                     />
                     <button
                       type="button"
@@ -816,17 +906,28 @@ export const App: React.FC = () => {
             )}
           </main>
 
-          <InspectorDrawer
-            activeTab={inspectorTab}
-            setActiveTab={setInspectorTab}
-            validation={validation}
-            evidences={evidences}
-            highlightedCitation={highlightedCitation}
-            traces={traces}
-            checkpoints={checkpoints}
-            onReplayCheckpoint={handleReplayCheckpoint}
-            isStreaming={isStreaming}
-          />
+          {showRightDrawer && (
+            <div
+              className={
+                isOverlayRight
+                  ? 'absolute right-0 top-0 bottom-0 z-30 shadow-2xl flex'
+                  : 'flex shrink-0'
+              }
+            >
+              <InspectorDrawer
+                activeTab={inspectorTab}
+                setActiveTab={setInspectorTab}
+                validation={validation}
+                evidences={evidences}
+                highlightedCitation={highlightedCitation}
+                traces={traces}
+                checkpoints={checkpoints}
+                onReplayCheckpoint={handleReplayCheckpoint}
+                isStreaming={isStreaming}
+                onClose={() => setShowRightDrawer(false)}
+              />
+            </div>
+          )}
         </div>
       )}
 

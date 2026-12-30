@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import time
 from dataclasses import dataclass
@@ -11,9 +12,11 @@ from typing import Any, AsyncIterator, Type, TypeVar
 import httpx
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.core.config import settings, should_trust_proxy_env
+
+os.environ.setdefault("LANGCHAIN_OPENAI_TCP_KEEPALIVE", "0")
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
@@ -45,10 +48,50 @@ def calculate_cost_usd(prompt_tokens: int, completion_tokens: int) -> float:
     )
 
 
+def supports_thinking_switch(model_name: str) -> bool:
+    """Return True for hybrid-reasoning models that accept SiliconFlow/OpenAI `enable_thinking`."""
+    lowered = model_name.lower()
+    return any(k in lowered for k in ("deepseek-v4", "deepseek-v3.2", "qwen3", "kimi-k2", "glm-5", "glm-4.7"))
+
+
+def _sanitize_json_candidate(s: str) -> str:
+    """Repair common LLM JSON glitches: raw control newlines inside string literals and trailing commas."""
+    out: list[str] = []
+    in_str = False
+    esc = False
+    for ch in s:
+        if in_str:
+            if esc:
+                out.append(ch)
+                esc = False
+            elif ch == "\\":
+                out.append(ch)
+                esc = True
+            elif ch == '"':
+                out.append(ch)
+                in_str = False
+            elif ch == "\n":
+                out.append("\\n")
+            elif ch == "\r":
+                out.append("\\r")
+            elif ch == "\t":
+                out.append("\\t")
+            else:
+                out.append(ch)
+        else:
+            if ch == '"':
+                in_str = True
+            out.append(ch)
+    fixed = "".join(out)
+    fixed = re.sub(r",\s*([}\]])", r"\1", fixed)
+    return fixed
+
+
 def extract_json_object(raw_text: str) -> dict[str, Any]:
     """Strip optional <think> blocks or markdown fences and parse JSON object."""
     cleaned = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.DOTALL).strip()
-    fence_match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", cleaned, flags=re.DOTALL)
+    cleaned = re.sub(r"^<think>.*", "", cleaned, flags=re.DOTALL).strip()
+    fence_match = re.search(r"```(?:json)?\s*(\{.*\})\s*```", cleaned, flags=re.DOTALL)
     if fence_match:
         cleaned = fence_match.group(1)
     else:
@@ -56,7 +99,10 @@ def extract_json_object(raw_text: str) -> dict[str, Any]:
         end = cleaned.rfind("}")
         if start != -1 and end != -1 and end > start:
             cleaned = cleaned[start : end + 1]
-    return json.loads(cleaned)
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        return json.loads(_sanitize_json_candidate(cleaned))
 
 
 async def collect_stream_with_wall_timeout(
@@ -144,10 +190,20 @@ class LLMGateway:
         fast: bool = False,
         streaming: bool = False,
         max_tokens: int | None = None,
+        enable_thinking: bool = False,
+        json_mode: bool = False,
     ) -> ChatOpenAI:
         model_name = settings.llm_fast_model if fast else settings.llm_model
-        effective_max_tokens = max_tokens if max_tokens is not None else (1200 if fast else 3200)
-        extra_body = {"enable_thinking": False} if "qwen3" in model_name.lower() else None
+        default_cap = 1800 if fast else 4800
+        effective_max_tokens = max_tokens if max_tokens is not None else default_cap
+        if enable_thinking:
+            effective_max_tokens = max(effective_max_tokens, 2400)
+        extra_body = (
+            {"enable_thinking": bool(enable_thinking)}
+            if supports_thinking_switch(model_name)
+            else None
+        )
+        model_kwargs = {"response_format": {"type": "json_object"}} if json_mode else {}
         return ChatOpenAI(
             api_key=settings.llm_api_key or "sk-placeholder",
             base_url=settings.llm_base_url,
@@ -159,6 +215,7 @@ class LLMGateway:
             stream_usage=True,
             max_retries=1,
             extra_body=extra_body,
+            model_kwargs=model_kwargs,
             http_async_client=self._get_http_async_client(),
         )
 
@@ -172,44 +229,83 @@ class LLMGateway:
         system_prompt: str,
         user_prompt: str,
         fast: bool = False,
+        max_tokens: int | None = None,
+        enable_thinking: bool = False,
         callbacks: list[Any] | None = None,
     ) -> tuple[T, LLMUsageMetrics]:
         if not self.is_configured:
             raise RuntimeError("LLM_API_KEY is not configured")
 
         t0 = time.perf_counter()
-        client = self._build_client(fast=fast, streaming=True)
         # Compact minified JSON schema cuts prompt token footprint by ~40%
         schema_json = json.dumps(schema.model_json_schema(), ensure_ascii=False, separators=(",", ":"))
         full_system = (
             f"{system_prompt}\n\n"
-            "请仅输出合法的 JSON 对象，不要包含额外说明文字，结构需符合以下 JSON Schema：\n"
+            "请仅输出合法、紧凑的 JSON 对象（不要输出多余缩进空格，字符串内部换行请用 \\n 转义，不要包含 JSON 以外的文字），"
+            "结构需符合以下 JSON Schema：\n"
             f"{schema_json}"
         )
-        messages = [SystemMessage(content=full_system), HumanMessage(content=user_prompt)]
         config = {"callbacks": callbacks} if callbacks else None
 
-        content, usage_meta = await collect_stream_with_wall_timeout(
-            client,
-            messages,
-            config=config,
-            wall_timeout_s=settings.llm_timeout_seconds,
-        )
+        total_p_tokens = 0
+        total_c_tokens = 0
+        use_json_mode = not enable_thinking
+        last_err: Exception | None = None
 
-        p_tokens = int(usage_meta.get("input_tokens") or estimate_tokens(full_system + user_prompt))
-        c_tokens = int(usage_meta.get("output_tokens") or estimate_tokens(content))
-        latency_ms = round((time.perf_counter() - t0) * 1000, 2)
+        for attempt in range(3):
+            try:
+                client = self._build_client(
+                    fast=fast,
+                    streaming=True,
+                    max_tokens=max_tokens,
+                    enable_thinking=enable_thinking,
+                    json_mode=use_json_mode,
+                )
+                retry_hint = (
+                    "\n\n【格式修正提示】上一次输出存在 JSON 语法截断或未转义字符，请确保输出紧凑完整的单行/最小缩进合法 JSON。"
+                    if attempt > 0
+                    else ""
+                )
+                messages = [
+                    SystemMessage(content=full_system),
+                    HumanMessage(content=user_prompt + retry_hint),
+                ]
+                content, usage_meta = await collect_stream_with_wall_timeout(
+                    client,
+                    messages,
+                    config=config,
+                    wall_timeout_s=settings.llm_timeout_seconds,
+                )
+                total_p_tokens += int(usage_meta.get("input_tokens") or estimate_tokens(full_system + user_prompt))
+                total_c_tokens += int(usage_meta.get("output_tokens") or estimate_tokens(content))
 
-        parsed_dict = extract_json_object(content)
-        validated = schema.model_validate(parsed_dict)
-        metrics = LLMUsageMetrics(
-            prompt_tokens=p_tokens,
-            completion_tokens=c_tokens,
-            cost_usd=calculate_cost_usd(p_tokens, c_tokens),
-            latency_ms=latency_ms,
-            model=settings.llm_fast_model if fast else settings.llm_model,
-        )
-        return validated, metrics
+                parsed_dict = extract_json_object(content)
+                validated = schema.model_validate(parsed_dict)
+                latency_ms = round((time.perf_counter() - t0) * 1000, 2)
+                metrics = LLMUsageMetrics(
+                    prompt_tokens=total_p_tokens,
+                    completion_tokens=total_c_tokens,
+                    cost_usd=calculate_cost_usd(total_p_tokens, total_c_tokens),
+                    latency_ms=latency_ms,
+                    model=settings.llm_fast_model if fast else settings.llm_model,
+                )
+                return validated, metrics
+            except (json.JSONDecodeError, ValidationError) as parse_exc:
+                last_err = parse_exc
+                logger.warning(
+                    "Structured JSON parse/validation failed on attempt %d/3 (%s); retrying...",
+                    attempt + 1,
+                    parse_exc,
+                )
+                await asyncio.sleep(1.0)
+            except Exception as api_exc:
+                if use_json_mode and "response_format" in str(api_exc).lower():
+                    use_json_mode = False
+                    last_err = api_exc
+                    continue
+                raise
+
+        raise RuntimeError(f"Failed to generate valid structured JSON after 3 attempts: {last_err}")
 
     async def stream_markdown(
         self,
@@ -217,6 +313,7 @@ class LLMGateway:
         user_prompt: str,
         fast: bool = False,
         max_tokens: int = 1600,
+        enable_thinking: bool = False,
         callbacks: list[Any] | None = None,
     ) -> tuple[AsyncIterator[str], LLMUsageMetrics]:
         model_name = settings.llm_fast_model if fast else settings.llm_model
@@ -225,7 +322,12 @@ class LLMGateway:
 
         async def _gen() -> AsyncIterator[str]:
             t0 = time.perf_counter()
-            client = self._build_client(fast=fast, streaming=True, max_tokens=max_tokens)
+            client = self._build_client(
+                fast=fast,
+                streaming=True,
+                max_tokens=max_tokens,
+                enable_thinking=enable_thinking,
+            )
             messages = [SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)]
             config = {"callbacks": callbacks} if callbacks else None
             collected: list[str] = []

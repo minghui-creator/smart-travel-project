@@ -55,6 +55,7 @@ async def run_direct_llm_baseline(query: str) -> BaselineRunResult:
         sys_prompt,
         f"用户出行需求：{query}",
         fast=False,
+        max_tokens=6000,
     )
     elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
     return BaselineRunResult(
@@ -151,6 +152,7 @@ async def run_rag_no_validator_baseline(query: str) -> BaselineRunResult:
         sys_prompt,
         user_prompt,
         fast=False,
+        max_tokens=6000,
     )
     elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
     return BaselineRunResult(

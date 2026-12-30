@@ -387,7 +387,7 @@ class TripPlanningService:
                 await buf.publish(
                     _sse_pack("chat.start", {"msg_id": asst_msg_id, "kind": "qa"})
                 )
-                dest = constraints.destination or "青岛"
+                dest = constraints.destination or "杭州"
                 kw = decision.poi_search_keywords.strip() or "特色景点 口碑美食"
                 poi_env, rag_resp = await asyncio.gather(
                     mcp_client.search_pois(city=dest, keywords=kw, limit=8),
@@ -402,6 +402,8 @@ class TripPlanningService:
                 )
 
                 if llm_gateway.is_configured:
+                    reasoning_triggers = ("为什么", "对比", "比较", "哪个更", "怎么选", "纠结", "取舍", "分析", "优缺点")
+                    needs_deep_thinking = any(k in user_text for k in reasoning_triggers)
                     qa_sys = (
                         f"你是贴心、懂当地门道的旅行规划顾问。当前正在为用户解答关于【{dest}】行程的追问。\n"
                         "请直接、自然、有条理地回答用户问题（推荐具体地点、顺路片区、特色美食或避坑贴士），"
@@ -417,7 +419,8 @@ class TripPlanningService:
                         qa_sys,
                         qa_user,
                         fast=False,
-                        max_tokens=1200,
+                        max_tokens=2400 if needs_deep_thinking else 1200,
+                        enable_thinking=needs_deep_thinking,
                     )
                     chunks: list[str] = []
                     async for delta in stream_iter:

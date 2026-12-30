@@ -12,7 +12,12 @@ from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field
 
 from app.core.config import DATA_DIR, settings
-from app.core.llm import collect_stream_with_wall_timeout, extract_json_object, llm_gateway
+from app.core.llm import (
+    collect_stream_with_wall_timeout,
+    extract_json_object,
+    llm_gateway,
+    supports_thinking_switch,
+)
 from app.mcp_server.catalog import load_fallback_catalog, normalize_city_name
 from app.mcp_server.resilience import amap_rate_limiter
 from app.schemas.domain import EvidenceItem, StructuredItinerary
@@ -45,6 +50,12 @@ EXTERNAL_CLOSED_WEEKDAY_GROUND_TRUTH: dict[str, set[int]] = {
     "陕西历史博物馆": {0},
     "西安博物院": {1},
     "海军博物馆": {0},
+    "洛阳博物馆": {0},
+    "中国陶瓷博物馆": {0},
+    "景德镇中国陶瓷博物馆": {0},
+    "大同市博物馆": {0},
+    "木心美术馆": {0},
+    "扬州中国大运河博物馆": {0},
 }
 
 
@@ -276,20 +287,8 @@ async def evaluate_independently_with_llm_and_amap(
             }
         )
 
-    effective_judge = judge_model or settings.llm_model
-    extra_body = {"enable_thinking": False} if "qwen3" in effective_judge.lower() else None
-    client = ChatOpenAI(
-        api_key=settings.llm_api_key,
-        base_url=settings.llm_base_url,
-        model=effective_judge,
-        temperature=0.0,
-        max_tokens=1024,
-        timeout=settings.llm_timeout_seconds,
-        streaming=True,
-        max_retries=1,
-        extra_body=extra_body,
-        http_async_client=llm_gateway._get_http_async_client(),
-    )
+    effective_judge = judge_model or settings.eval_judge_model
+    extra_body = {"enable_thinking": False} if supports_thinking_switch(effective_judge) else None
     schema_json = json.dumps(IndependentJudgeOutput.model_json_schema(), ensure_ascii=False, separators=(",", ":"))
     sys_prompt = (
         "你是独立的旅游规划评测裁判（LLM-as-Judge）。请对被测系统输出的行程方案完成三项核查：\n"
@@ -297,22 +296,44 @@ async def evaluate_independently_with_llm_and_amap(
         "若来源缺失、景点不匹配或票价/开放时间矛盾，判为 UNSUPPORTED，事实一致判为 SUPPORTED。\n"
         "2. poi_authenticity_verdicts：核对候选景点列表中各景点是否真实存在于目标城市（非编造或异地景点）。\n"
         "3. correctness_score (0.0~1.0)：从需求契合度、预算合理性、闭馆规避、路线顺路度与节奏五个维度综合评分。\n"
-        f"请仅输出符合以下 JSON Schema 的合法 JSON：\n{schema_json}"
+        f"请仅输出紧凑合法的 JSON 对象（不要多余缩进空格），符合以下 JSON Schema：\n{schema_json}"
     )
     user_prompt = (
         f"用户原始需求：{case['query']}\n"
         f"目标城市：{exp_city} | 预期天数：{case['expected_days']} | 预算上限：{case['max_budget']}元\n"
         f"待核验景点列表：{json.dumps(all_stop_names, ensure_ascii=False)}\n"
         f"待核验引用断言对 claims_to_verify：\n{json.dumps(claims_for_judge, ensure_ascii=False)}\n\n"
-        f"被测系统输出行程结构：\n{itinerary.model_dump_json(ensure_ascii=False)}\n"
+        f"被测系统输出行程结构：\n{itinerary.model_dump_json()}"
     )
 
-    raw_content, _ = await collect_stream_with_wall_timeout(
-        client,
-        [SystemMessage(content=sys_prompt), HumanMessage(content=user_prompt)],
-        wall_timeout_s=120.0,
-    )
-    judge_out = IndependentJudgeOutput.model_validate(extract_json_object(raw_content))
+    judge_out: IndependentJudgeOutput | None = None
+    last_judge_err: Exception | None = None
+    for j_attempt in range(3):
+        client = ChatOpenAI(
+            api_key=settings.llm_api_key,
+            base_url=settings.llm_base_url,
+            model=effective_judge,
+            temperature=0.0,
+            max_tokens=2400,
+            timeout=settings.llm_timeout_seconds,
+            streaming=True,
+            max_retries=1,
+            extra_body=extra_body,
+            http_async_client=llm_gateway._get_http_async_client(),
+        )
+        try:
+            raw_content, _ = await collect_stream_with_wall_timeout(
+                client,
+                [SystemMessage(content=sys_prompt), HumanMessage(content=user_prompt)],
+                wall_timeout_s=120.0,
+            )
+            judge_out = IndependentJudgeOutput.model_validate(extract_json_object(raw_content))
+            break
+        except Exception as j_exc:
+            last_judge_err = j_exc
+            logger.warning("Judge JSON parse attempt %d/3 failed (%s); retrying...", j_attempt + 1, j_exc)
+    if judge_out is None:
+        raise RuntimeError(f"Judge model failed to produce valid JSON after 3 attempts: {last_judge_err}")
 
     deepeval_score: float | None = None
     try:

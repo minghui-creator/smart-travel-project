@@ -34,3 +34,8 @@ frontend/.vite/
 Thumbs.db
 .idea/
 .vscode/
+
+# Personal notes & handoff docs (never commit to public repo)
+*交接*.md
+*学习*.md
+*简历*.md

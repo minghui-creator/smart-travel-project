@@ -215,7 +215,18 @@ async def _query_12306_public_trains(from_code: str, to_code: str, query_date: s
     return parsed
 
 
-def _pick_outbound_train(trains: list[dict[str, Any]]) -> dict[str, Any]:
+def _station_penalty(city: str, station: str) -> float:
+    """Prefer main city stations (上海/上海虹桥/上海南) over suburban/outer stations (金山北/松江)."""
+    if not city or not station:
+        return 0.0
+    c = normalize_city_name(city)
+    s = station.strip()
+    if re.fullmatch(rf"{re.escape(c)}(?:站|东|南|西|北|虹桥|东站|南站|西站|北站|虹桥站)?", s):
+        return 0.0
+    return 120.0
+
+
+def _pick_outbound_train(trains: list[dict[str, Any]], city: str = "") -> dict[str, Any]:
     def _score(t: dict[str, Any]) -> float:
         dep = _hhmm_to_min(t["depart_time"])
         # Ideal weekend outbound departure: 06:40 - 10:30
@@ -225,12 +236,17 @@ def _pick_outbound_train(trains: list[dict[str, Any]]) -> dict[str, Any]:
             time_pen = 80.0
         else:
             time_pen = 220.0
-        return float(t["duration_minutes"]) + float(t["price_cny"]) * 0.45 + time_pen
+        return (
+            float(t["duration_minutes"])
+            + float(t["price_cny"]) * 0.45
+            + time_pen
+            + _station_penalty(city, str(t.get("from_station", "")))
+        )
 
     return min(trains, key=_score)
 
 
-def _pick_feeder_leg1_train(trains: list[dict[str, Any]]) -> dict[str, Any]:
+def _pick_feeder_leg1_train(trains: list[dict[str, Any]], city: str = "") -> dict[str, Any]:
     """For 2-leg rail transfer, strongly prefer morning/midday Leg 1 arrivals so Leg 2 connects same day."""
     def _score(t: dict[str, Any]) -> float:
         arr = _hhmm_to_min(t["arrive_time"])
@@ -241,12 +257,17 @@ def _pick_feeder_leg1_train(trains: list[dict[str, Any]]) -> dict[str, Any]:
             time_pen = 140.0
         else:
             time_pen = 600.0
-        return float(t["duration_minutes"]) + float(t["price_cny"]) * 0.35 + time_pen
+        return (
+            float(t["duration_minutes"])
+            + float(t["price_cny"]) * 0.35
+            + time_pen
+            + _station_penalty(city, str(t.get("from_station", "")))
+        )
 
     return min(trains, key=_score)
 
 
-def _pick_return_train(trains: list[dict[str, Any]]) -> dict[str, Any]:
+def _pick_return_train(trains: list[dict[str, Any]], city: str = "") -> dict[str, Any]:
     def _score(t: dict[str, Any]) -> float:
         dep = _hhmm_to_min(t["depart_time"])
         # Ideal return departure: 15:00 - 20:30 so afternoon sightseeing is preserved
@@ -256,7 +277,12 @@ def _pick_return_train(trains: list[dict[str, Any]]) -> dict[str, Any]:
             time_pen = 95.0
         else:
             time_pen = 230.0
-        return float(t["duration_minutes"]) + float(t["price_cny"]) * 0.40 + time_pen
+        return (
+            float(t["duration_minutes"])
+            + float(t["price_cny"]) * 0.40
+            + time_pen
+            + _station_penalty(city, str(t.get("from_station", "")))
+        )
 
     return min(trains, key=_score)
 
@@ -385,8 +411,8 @@ async def _query_live_12306_and_amap(req: TicketQueryRequest) -> TicketQueryOutp
         out_trains = await _query_12306_public_trains(orig_st[1], dest_st[1], out_date)
         if out_trains:
             ret_trains = await _query_12306_public_trains(dest_st[1], orig_st[1], ret_date)
-            best_out = _pick_outbound_train(out_trains)
-            best_ret = _pick_return_train(ret_trains) if ret_trains else None
+            best_out = _pick_outbound_train(out_trains, orig)
+            best_ret = _pick_return_train(ret_trains, dest) if ret_trains else None
 
             alt_lines = [
                 f"去程备选 {t['train_no']} ({t['from_station']} {t['depart_time']}→{t['to_station']} {t['arrive_time']}, 历时{t['duration_minutes']}分, {t['price_cny']}元)"
@@ -616,7 +642,7 @@ async def _query_live_12306_and_amap(req: TicketQueryRequest) -> TicketQueryOutp
                 break
 
     hub_candidates: list[str] = []
-    # Prioritize Origin's nearby provincial/prefecture HSR hub first (e.g. 山西太谷 -> 太原南 -> 青岛北 direct HSR!),
+    # Prioritize Origin's nearby provincial/prefecture HSR hub first (e.g. 县域支线站 -> 省会高铁枢纽站直达),
     # followed by Destination's prefecture/provincial HSR hubs (e.g. 乌镇 -> 桐乡站).
     for raw_h in (
         _clean_admin_name(dest_geo.get("adname", "")),
@@ -719,9 +745,9 @@ async def _query_live_12306_and_amap(req: TicketQueryRequest) -> TicketQueryOutp
 
             # Case B: Last-mile bus/taxi transfer from Hub Station ONLY when Hub is genuinely close (<= 115 km)!
             # Never propose a 376 km midnight bus/taxi between major rail cities like Jinan -> Qingdao.
-            best_leg1 = _pick_feeder_leg1_train(leg1_trains)
+            best_leg1 = _pick_feeder_leg1_train(leg1_trains, orig)
             ret_leg1_trains = await _query_12306_public_trains(hub_st[1], effective_orig_st[1], ret_date)
-            best_ret_leg1 = _pick_return_train(ret_leg1_trains) if ret_leg1_trains else best_leg1
+            best_ret_leg1 = _pick_return_train(ret_leg1_trains, hub) if ret_leg1_trains else best_leg1
 
             hub_geo = await _amap_resolve_place_hierarchy(f"{best_leg1['to_station']}站")
             last_mile = await _amap_road_and_bus_leg(
@@ -884,7 +910,7 @@ async def _offline_fallback_schedule(req: TicketQueryRequest) -> TicketQueryOutp
 async def query_tickets_tool(req: TicketQueryRequest) -> ToolEnvelope[TicketQueryOutput]:
     return await execute_resilient_tool(
         tool_name="intercity_ticket_query",
-        cache_namespace="mcp_ticket_v4",
+        cache_namespace="mcp_ticket_v5",
         cache_params=req.model_dump(),
         ttl_seconds=settings.cache_ttl_ticket_seconds,
         output_model=TicketQueryOutput,

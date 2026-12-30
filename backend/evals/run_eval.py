@@ -186,13 +186,13 @@ async def _run_single_case(
     )
     degraded_nodes = [str(s.get("node")) for s in traces if s.get("status") == "degraded"]
 
-    # Evaluate all systems concurrently on the independent DeepSeek-V3 Judge + live Amap verifier
-    eval_coros = []
+    # Evaluate systems sequentially on the independent Judge to avoid per-minute TPM burst queuing timeouts
     sys_order = [*active_baselines, "full_agent"]
+    evaluated_list: list[dict[str, Any]] = []
     for b_mode in active_baselines:
         b_res = baseline_outputs[b_mode]
-        eval_coros.append(
-            _evaluate_single_output(
+        evaluated_list.append(
+            await _evaluate_single_output(
                 case=case,
                 system_name=b_mode,
                 itinerary=b_res.itinerary,
@@ -205,8 +205,8 @@ async def _run_single_case(
                 judge_model=judge_model,
             )
         )
-    eval_coros.append(
-        _evaluate_single_output(
+    evaluated_list.append(
+        await _evaluate_single_output(
             case=case,
             system_name="full_agent",
             itinerary=agent_itin,
@@ -224,7 +224,6 @@ async def _run_single_case(
             },
         )
     )
-    evaluated_list = await asyncio.gather(*eval_coros)
     case_records = {sys_name: rec for sys_name, rec in zip(sys_order, evaluated_list)}
 
     async with ckpt_lock:
@@ -286,7 +285,7 @@ async def run_real_evaluation(
 
     active_baselines = baselines if baselines is not None else ["direct_llm", "rag_no_validator"]
     expected_systems = [*active_baselines, "full_agent"]
-    effective_judge = judge_model or settings.llm_model
+    effective_judge = judge_model or settings.eval_judge_model
     cases = load_golden_set(limit=limit)
     graph = build_travel_agent_graph(checkpointer=None)
 
@@ -347,7 +346,7 @@ async def run_real_evaluation(
         "sample_count": len(cases),
         "llm_model": settings.llm_model,
         "llm_fast_model": settings.llm_fast_model,
-        "judge_model": judge_model or settings.llm_model,
+        "judge_model": effective_judge,
         "llm_base_url": settings.llm_base_url,
         "amap_live_api": settings.has_amap_key,
         "vector_store_backend": vector_store.backend_name,
@@ -437,8 +436,8 @@ def main() -> None:
     parser.add_argument(
         "--judge-model",
         type=str,
-        default=os.environ.get("EVAL_JUDGE_MODEL", "deepseek-ai/DeepSeek-V3"),
-        help="Independent Judge LLM model name",
+        default=os.environ.get("EVAL_JUDGE_MODEL", settings.eval_judge_model),
+        help="Independent Judge LLM model name (default: Pro/moonshotai/Kimi-K2.6)",
     )
     parser.add_argument("--require-prod-infra", action="store_true")
     parser.add_argument("--concurrency", type=int, default=1, help="Number of cases to run in parallel")

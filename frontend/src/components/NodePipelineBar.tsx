@@ -43,7 +43,7 @@ export const NodePipelineBar: React.FC<Props> = ({
         )}
       </div>
 
-      <div className="grid grid-cols-5 gap-2">
+      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2">
         {NODES.map((node) => {
           const span = traceMap.get(node.id);
           const isRunning = isStreaming && activeNode === node.id;
@@ -54,7 +54,7 @@ export const NodePipelineBar: React.FC<Props> = ({
           return (
             <div
               key={node.id}
-              className={`rounded-lg px-2.5 py-2 border transition-all ${
+              className={`min-w-0 rounded-lg px-2.5 py-2 border transition-all ${
                 isRunning
                   ? 'bg-teal-50 border-teal-400 ring-2 ring-teal-100'
                   : isInterrupted
@@ -64,8 +64,8 @@ export const NodePipelineBar: React.FC<Props> = ({
                       : 'bg-slate-50 border-slate-200 opacity-75'
               }`}
             >
-              <div className="flex items-center justify-between gap-1">
-                <span className="text-xs font-semibold text-slate-800 whitespace-nowrap">
+              <div className="flex items-center justify-between gap-1 min-w-0">
+                <span className="text-xs font-semibold text-slate-800 truncate" title={node.title}>
                   {node.title}
                 </span>
                 {isRunning ? (
